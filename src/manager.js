@@ -1,0 +1,89 @@
+import { basename } from 'node:path'
+import { MemoryStore } from './store.js'
+
+const endpoint = '/api/openclaw-memory/manage'
+const maxBytes = 16 * 1024
+const reply = (data, status = 200) => Response.json(data, {status, headers:{'cache-control':'no-store'}})
+
+// The UI supplies only registry identifiers. Never accept a filesystem root from a request.
+function targetOf(ctx, registry, workspace, sessionId, config, canWrite) {
+  const owns = sessionId && workspace.sessionIds.includes(sessionId)
+  const session = owns ? ctx.get('sessions')?.get(sessionId) : undefined
+  const agent = session && ctx.get('agents')?.get(sessionId)
+  const remote = session && ctx.workingDirectory.host(session)
+  const local = session && !remote && !session.header?.delegationDepth
+  const cwd = local ? ctx.workingDirectory.get(session) : registry.environments.mainDirectory(workspace.defaultEnvironmentId)
+  const store = new MemoryStore(cwd)
+  let readOnly = config.readOnly || !!remote || (session && !local)
+  if (!readOnly) {
+    if (agent) readOnly = !canWrite(agent)
+    else {
+      const policy = ctx.sandboxPolicy.resolve(session ? {session} : {})
+      readOnly = !['workspace-write','danger-full-access'].includes(policy.mode)
+      if (session && session.snapshotEvents().findLast(e => e.type === 'plan/mode')?.data.active) readOnly = true
+    }
+  }
+  return {store, cwd, scope:basename(store.root), readOnly:!!readOnly}
+}
+
+export async function manage(ctx, config, canWrite, input, signal) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('无效的管理请求')
+  const {action, workspaceId, sessionId, scope, path, line, revision, content, trigger, importance} = input
+  const registry = ctx.workspaceRegistry
+  if (sessionId !== undefined && typeof sessionId !== 'string') throw new Error('无效会话')
+  if (action === 'workspaces') {
+    return {spaces:registry.list().map(w => ({
+      id:w.id, title:w.title, cwd:registry.environments.mainDirectory(w.defaultEnvironmentId),
+      current:!!sessionId && w.sessionIds.includes(sessionId)
+    }))}
+  }
+  const workspace = typeof workspaceId === 'string' && registry.get(workspaceId)
+  if (!workspace) throw new Error('工作区已不可用，请刷新列表')
+  const target = targetOf(ctx, registry, workspace, sessionId, config, canWrite)
+  const {store, cwd, readOnly} = target
+  if (action === 'list') {
+    const {kind, page, query} = input
+    return {...await store.listEntries({kind, page, query}), cwd, readOnly, scope:target.scope}
+  }
+  if (readOnly) throw new Error('当前处于只读或计划模式，记忆未修改')
+  if (scope !== target.scope) throw new Error('工作目录已变化，请刷新后重试')
+  signal?.throwIfAborted()
+  if (action === 'create') {
+    if (!['user','long','daily'].includes(input.kind)) throw new Error('请选择记忆类型')
+    return store.write({target:input.kind, content, trigger:trigger || undefined, importance:importance ?? undefined}, signal)
+  }
+  if (action === 'delete' && input.confirm === true)
+    return store.changeEntry({action, path, line, revision}, signal)
+  if (action === 'edit' && typeof content === 'string')
+    return store.changeEntry({action, path, line, revision, content, trigger, importance}, signal)
+  throw new Error('无效操作或尚未确认删除')
+}
+
+export function installManager(ctx, config, canWrite) {
+  // Exact routes on the shared DSH connection are authenticated and owner-only.
+  // The optional injection leaves headless profiles independent of the Web UI.
+  ctx.inject(['connection','workspaceRegistry'], scope => {
+    scope.effect(() => scope.connection.fetch.register({
+      path:endpoint, methods:['POST'], requestBody:'buffered',
+      async fetch(request) {
+        if (request.method !== 'POST') return reply({error:'请求方式错误'},405)
+        if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
+          return reply({error:'需要 JSON 请求'},415)
+        if (Number(request.headers.get('content-length')) > maxBytes) return reply({error:'内容太长'},413)
+        let input
+        try {
+          const raw = await request.arrayBuffer()
+          if (raw.byteLength > maxBytes) return reply({error:'内容太长'},413)
+          input = JSON.parse(new TextDecoder().decode(raw))
+        } catch { return reply({error:'无法读取请求'},400) }
+        try {
+          return reply(await manage(scope, config, canWrite, input, request.signal))
+        } catch (error) {
+          // Never log a memory payload, or surface OS error paths to the client.
+          const safe = !error.code && /^[\u3400-\u9fff]/u.test(error.message)
+          return reply({error:safe ? error.message : '无法访问记忆，请检查工作区及文件权限。'},409)
+        }
+      }
+    }), 'openclaw-memory: management')
+  })
+}

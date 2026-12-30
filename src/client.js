@@ -1,12 +1,12 @@
-// Browser entry for DSH's plugin detail panel. No host files or note contents are sent to this form.
+// Browser entry for DSH's plugin detail panel. Notes are never stored in configForms.
 window.__ModuleLoader__.load({
   id: 'dsh-openclaw-memory',
   factory(require) {
-    const {createElement: h, useState, useRef, useId} = require('react')
+    const {createElement: h, useState, useRef, useId, useEffect} = require('react')
     const fields = [
       ['autoRecall', '自动召回', '新会话带入长期记忆和近两天的笔记。关闭后仍可主动搜索。'],
       ['flushReminder', '压缩前提醒', '上下文即将压缩时，提醒模型保存关键进度。'],
-      ['readOnly', '只读模式', '允许读取和搜索，禁止通过工具和 /memory 写入、修改或删除。'],
+      ['readOnly', '只读模式', '允许查看和搜索，禁止通过管理页、工具和 /memory 新增、修改或删除记忆。'],
       ['contextChars', '召回字数上限', '每次自动带入 512 至 12,000 个字符。', '字符'],
       ['halfLifeDays', '日记权重半衰期', '每经过这段时间，旧日记的检索权重减半。设为 0 可关闭衰减。', '天']
     ]
@@ -99,14 +99,229 @@ window.__ModuleLoader__.load({
         h('div',{role:'status','aria-live':'polite',style:{...muted,marginTop:8,textAlign:'right'}},status),
         h('p',{style:{...muted,margin:'10px 0 0'}},'在会话中输入 ',h('code',null,'/memory'),' 查看笔记目录。召回的内容会随对话发送给当前模型。'))
     }
+    const labels = {all:'全部', user:'用户偏好', long:'长期记忆', daily:'日记'}
+    const flex = {display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}
+    const inputStyle = {...plain, width:'100%', minWidth:0, boxSizing:'border-box', padding:'8px 10px',
+      background:'color-mix(in srgb,currentColor 2%,transparent)'}
+    const tint = 'color-mix(in srgb,#168574 12%,transparent)'
+    const accent = 'color-mix(in srgb,#168574 72%,currentColor)'
+    const danger = 'color-mix(in srgb,#e04c4c 80%,currentColor)'
+    function actionButton(title, fn, disabled, style = {}, attrs = {}) {
+      return h('button',{type:'button', disabled:!!disabled, onClick:fn,
+        style:{...plain, fontSize:13, padding:'6px 11px',cursor:disabled?'default':'pointer',opacity:disabled?0.5:1,...style},
+        ...attrs},title)
+    }
+    const primary = {background:'#146b60',borderColor:'transparent',color:'#fff',fontWeight:550}
+    const minor = {border:'none', padding:'4px 6px',color:accent}
+
+    // Use DSH's authenticated owner connection, never a model tool or a conversation.
+    async function request(payload, signal) {
+      const send = globalThis.__DSH_TRANSPORT__?.fetch ?? ((url, init) => globalThis.fetch(url, init))
+      const endpoint = new URL('api/openclaw-memory/manage',document.baseURI)
+      const response = await send(endpoint.href, {method:'POST', headers:{'content-type':'application/json'},
+        body:JSON.stringify(payload), signal, cache:'no-store'})
+      if (response.status === 401 || response.status === 403) throw new Error('仅限当前 Harness 的所有者管理记忆。')
+      if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('管理服务未就绪，请刷新后重试。')
+      const data = await response.json()
+      if (!response.ok || data.error) throw new Error(data.error || '无法操作记忆，请重试。')
+      return data
+    }
+
+    function Editor({draft, setDraft, busy, readOnly, commit, error}) {
+      const {op, kind, content, importance, trigger} = draft
+      const deleting = op === 'delete'
+      const invalid = !content.trim() || content.length > 800 || /[\r\n]/.test(content)
+      const patch = changes => setDraft({...draft,...changes})
+      return h('div',{style:{padding:14,borderRadius:10,background:deleting?'color-mix(in srgb,#e04c4c 6%,transparent)':tint,
+        margin:'10px 0',display:'grid',gap:11},onKeyDown:e=>{
+          if(e.key==='Escape' && !busy && !e.nativeEvent.isComposing) {e.stopPropagation(); setDraft(null)}
+        }},
+        h('strong',null,deleting?'确认删除这条记忆？':op==='create'?'新增记忆':'编辑记忆'),
+        deleting ? h('div',{style:{overflowWrap:'anywhere'}},content)
+          : h('div',{style:{display:'grid',gap:10}},
+            op==='create' ? h('label',{style:flex},'保存到',
+              h('select',{'aria-label':'记忆类型',style:plain,disabled:busy,value:kind,
+                onChange:e=>patch({kind:e.target.value})},
+                ...['user','long','daily'].map(k=>h('option',{key:k,value:k},k==='daily'?'今日日记':labels[k])))) : null,
+            h('textarea',{'aria-label':'记忆正文',autoFocus:true,rows:3,style:{...inputStyle,resize:'vertical',lineHeight:1.6},
+              value:content,disabled:busy,maxLength:800,placeholder:'输入一条简短的记忆',onChange:e=>patch({content:e.target.value})}),
+            h('div',{style:{...muted,marginTop:-7}},'每条记忆限一行 · ' + content.length + ' / 800'),
+            h('div',{style:{...flex, alignItems:'end'}},
+              kind!=='daily' ? h('label',{style:{flex:'1 1 164px',minWidth:0,fontSize:13}},'触发词（可选）',
+                h('input',{style:{...inputStyle,marginTop:4},'aria-label':'触发词',placeholder:'多个词用逗号分隔',
+                  disabled:busy,maxLength:160,value:trigger,onChange:e=>patch({trigger:e.target.value})})) : null,
+              h('label',{style:{fontSize:13}},'重要度',
+                h('select',{style:{...inputStyle,marginTop:4},'aria-label':'重要度',disabled:busy,value:importance ?? '',
+                  onChange:e=>patch({importance:e.target.value?Number(e.target.value):null})},
+                  h('option',{value:''},'默认'),...Array.from({length:10},(_,i)=>h('option',{key:i,value:i+1},i+1)))))),
+        op==='create' ? null : h('div',{style:muted},draft.path+' · 第 '+draft.line+' 行'+(deleting?'。删除后无法撤销。':'')),
+        error ? h('div',{role:'alert',style:{color:danger}},error) : null,
+        h('div',{style:{...flex,justifyContent:'flex-end'}},
+          actionButton('取消',()=>setDraft(null),busy),
+          actionButton(busy?'处理中…':deleting?'确认删除':'保存记忆',commit,
+            busy || readOnly || (!deleting && invalid),deleting?{...primary,background:'#b63838'}:primary)))
+    }
+
+    function Entry({item, start, readOnly, disabled}) {
+      const {kind,path,time,trigger,importance,editable,content,line:row} = item
+      const origin = path + ' · 第 ' + row + ' 行'
+      return h('article',{'aria-label':origin,style:{padding:'13px 0',borderBottom:line,overflowWrap:'anywhere'}},
+        h('div',{style:{...flex, gap:5,fontSize:12}},
+          h('span',{style:{padding:'2px 7px',borderRadius:6,color:accent,background:tint,fontWeight:550}},labels[kind]),
+          h('span',{style:{...muted,fontSize:12},title:origin},
+            (kind==='daily'?path.slice(7,-3):path)+'  '+time),
+          importance ? h('span',{style:{...muted,fontSize:12}},' · 重要度 '+importance) : null,
+          h('span',{style:{flex:1}}),
+          !editable ? h('span',{style:muted,title:'手工 Markdown 或受保护的内容，仅供查看'},'仅查看')
+            : readOnly ? null : h('div',{style:{...flex,gap:1}},
+              actionButton('编辑',()=>start({...item,op:'edit'}),disabled,minor),
+              actionButton('删除',()=>start({...item,op:'delete'}),disabled,{...minor,color:danger}))),
+        h('div',{style:{marginTop:6,whiteSpace:'pre-wrap',lineHeight:1.65}},content),
+        trigger ? h('div',{style:{...muted,marginTop:5}},'触发词 · '+trigger) : null)
+    }
+
+    function Manager({useSettings, sessionId}) {
+      const source = useSettings(s=>s)
+      const [spaces,setSpaces] = useState(null)
+      const [selected,setSelected] = useState('')
+      const [query,setQuery] = useState('')
+      const [kind,setKind] = useState('all')
+      const [page,setPage] = useState(1)
+      const [refresh,setRefresh] = useState(0)
+      const [reload,setReload] = useState(0)
+      const [data,setData] = useState(null)
+      const [draft,setDraft] = useState(null)
+      const [busy,setBusy] = useState(false)
+      const [error,setError] = useState('')
+      const [notice,setNotice] = useState('')
+      const [loading,setLoading] = useState(false)
+      const writing = useRef(false)
+      const current = spaces?.find(w=>w.id===selected) ?? spaces?.find(w=>w.current) ?? spaces?.[0]
+      const workspaceId = current?.id
+      const readOnly = !source.writable || source.value?.readOnly || data?.readOnly
+      const locked = !!draft || busy
+      const reset = () => {setPage(1); setQuery(''); setKind('all'); setNotice(''); setError('')}
+      function start(item) {
+        // Keep the original target even if a settings update refreshes the list.
+        setDraft(item && {workspaceId, scope:data?.scope, ...item})
+        setError(''); setNotice('')
+      }
+      useEffect(()=>{
+        const controller = new AbortController()
+        setError('')
+        request({action:'workspaces',sessionId},controller.signal)
+          .then(r=>{if(!controller.signal.aborted) setSpaces(r.spaces)})
+          .catch(e=>{if(!controller.signal.aborted) setError(e.message)})
+        return ()=>controller.abort()
+      },[sessionId,refresh])
+      useEffect(()=>{
+        if (!workspaceId) return
+        const controller = new AbortController()
+        setLoading(true)
+        setError('')
+        const timer = setTimeout(async()=>{
+          try {
+            const result = await request({action:'list',workspaceId,sessionId,query,kind,page},controller.signal)
+            if (!controller.signal.aborted) setData({...result,workspaceId})
+          } catch(e) {
+            if (!controller.signal.aborted) {setData(null);setError(e.message)}
+          } finally {if(!controller.signal.aborted) setLoading(false)}
+        },query ? 220 : 0)
+        return ()=>{clearTimeout(timer);controller.abort()}
+      },[workspaceId,sessionId,query,kind,page,reload,refresh,source.revision])
+      async function commit() {
+        if (writing.current || !draft || readOnly || loading || !data || targetChanged) return
+        writing.current=true
+        setBusy(true); setError(''); setNotice('')
+        try {
+          const {op,path,line:row,revision,kind:category,content,trigger,importance} = draft
+          const payload = {action:op,workspaceId,sessionId,scope:draft.scope,path,line:row,revision}
+          if(op==='delete') payload.confirm = true
+          else Object.assign(payload,{kind:category,content,trigger:category==='daily'?'':trigger,importance})
+          const result = await request(payload)
+          setDraft(null)
+          if (op==='create') reset()
+          setNotice(({removed:'已删除记忆',saved:'已新增记忆',updated:'已保存修改',unchanged:'内容已存在，未重复写入'})[result.action])
+          setReload(n=>n+1)
+        } catch(e) { setError(e.message) }
+        finally {writing.current=false;setBusy(false)}
+      }
+      const result = data?.workspaceId===workspaceId ? data : null
+      const items = result?.items ?? []
+      const pageNo = result?.page || 1
+      const targetChanged = draft && (draft.workspaceId!==workspaceId || draft.scope!==result?.scope)
+      const inline = item => draft?.path===item.path && draft.line===item.line && !targetChanged
+      const editor = draft ? h(Editor,{draft,setDraft:start,busy,commit,
+        readOnly:readOnly || loading || targetChanged,
+        error:error || (targetChanged ? '工作目录已变化，请取消后刷新列表。' : '')}) : null
+      return h('section',{'aria-label':'记忆管理',style:{fontSize:14,lineHeight:1.5,marginTop:16}},
+        h('div',{style:{...flex,gap:6}},
+          h('label',{style:{...flex,flex:'1 1 208px',minWidth:0}},'工作区',
+            h('select',{'aria-label':'工作区',style:{...inputStyle,flex:1,textOverflow:'ellipsis'},
+              disabled:locked || !spaces?.length,value:workspaceId ?? '',title:current?.cwd,
+              onChange:e=>{setSelected(e.target.value);setData(null);reset()}},
+              ...((spaces ?? []).map(w=>h('option',{key:w.id,value:w.id},w.title==='default-workspace'?'默认工作区':w.title || w.cwd))))),
+          actionButton('刷新',()=>{setRefresh(n=>n+1);setNotice('')},locked||loading),
+          !readOnly && result ? actionButton('＋ 新增记忆',()=>start({op:'create',kind:kind==='all'?'long':kind,
+            content:'',trigger:'',importance:null}),locked || loading,primary,{'aria-label':'新增记忆'}) : null),
+        current ? h('div',{style:{...muted,fontSize:12,margin:'6px 0 14px',overflowWrap:'anywhere'}},
+          result?.cwd ?? current.cwd) : null,
+        !spaces && !error ? h('p',null,'正在载入工作区…') : null,
+        spaces && !spaces.length ? h('p',{style:muted},'请先在 Harness 中打开一个本地工作区。') : null,
+        !current ? editor : null,
+        current ? h('div',null,
+          h('input',{type:'search','aria-label':'搜索记忆',placeholder:'搜索正文、触发词或日期',style:inputStyle,
+            value:query,disabled:locked,maxLength:512,onChange:e=>{setQuery(e.target.value);setPage(1);setNotice('')}}),
+          h('div',{style:{...flex,gap:4,margin:'10px 0',paddingBottom:10,borderBottom:line}},
+            ...Object.entries(labels).map(([key,label])=>actionButton(label+' '+(result?.counts[key] ?? ''),
+              ()=>{setKind(key);setPage(1);setNotice('')},locked,{border:'none',padding:'5px 8px',
+                background:kind===key?tint:'transparent',color:kind===key?accent:'inherit',fontWeight:kind===key?600:400},
+              {key,'aria-pressed':kind===key,'aria-label':label}))),
+          readOnly && result ? h('p',{style:muted},'当前为只读模式，可以查看和搜索记忆。') : null,
+          result?.skipped?.length ? h('p',{style:muted},'部分文件无法读取或已超出扫描上限。') : null,
+          loading || !items.some(inline) ? editor : null,
+          h('div',{role:'status','aria-live':'polite',style:muted},loading?'正在读取…':notice),
+          !loading && !items.length && result && !draft ? h('div',{style:{textAlign:'center',padding:'34px 10px'}},
+            h('strong',null,query?'没有匹配的记忆':'还没有'+(kind==='all'?'记忆':labels[kind])),
+            h('div',{style:{...muted,marginTop:6}},query?'试试更短的关键词，或更换分类。':'可在对话中说「请记住…」，或使用 /memory 命令。')) : null,
+          !loading ? items.map(item => h('div',{key:item.path+'#'+item.line},
+            inline(item) ? editor
+              : h(Entry,{item,readOnly,disabled:locked,start}))) : null,
+          result?.pages > 1 ? h('div',{style:{...flex,justifyContent:'center',marginTop:14}},
+            actionButton('上一页',()=>setPage(pageNo-1),locked||loading||pageNo===1),
+            h('span',{style:muted},pageNo+' / '+result.pages+' 页 · 共 '+result.total+' 条'),
+            actionButton('下一页',()=>setPage(pageNo+1),locked||loading||pageNo>=result.pages)) : null) : null,
+        !draft && error ? h('div',{role:'alert',style:{color:danger,marginTop:10}},error) : null)
+    }
+
+    function MemoryPanel(props) {
+      const [tab,setTab] = useState('manage')
+      if (props.view==='summary') return '查看并管理记忆，配置自动召回和检索。'
+      return h('div',null,
+        h('nav',{'aria-label':'工作区记忆页面',style:{...flex,gap:4,marginBottom:16}},
+          ...[['manage','记忆管理'],['settings','记忆设置']].map(([id,title]) =>
+            actionButton(title,()=>setTab(id),false,{padding:'7px 14px',fontWeight:550,
+              ...(tab===id?primary:{borderColor:'transparent'})},{key:id,'aria-pressed':tab===id}))),
+        tab==='manage' ? h(Manager,props) : h(MemorySettings,props))
+    }
     return {
-      inject:['slots','configForms'],
+      inject:['slots','configForms','sessions'],
       apply(ctx) {
         const form = ctx.configForms.get('openclaw-memory')
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name:'plugins.bundle.config', key:'dsh-openclaw-memory',
-          inject:() => ({hooks:{settings:form}, save:(ops, revision) => form.mutate(ops, revision)})
-        }, MemorySettings))
+          inject:() => {
+            const {byId} = ctx.sessions.list.getSnapshot()
+            let current = Object.values(byId).find(s=>s.retainedBy?.mainView > 0)
+            const seen = new Set()
+            while (current?.parentId && ['subagent','side'].includes(current.origin) && !seen.has(current.id)) {
+              seen.add(current.id)
+              current = byId[current.parentId]
+            }
+            return {hooks:{settings:form}, save:(ops, revision) => form.mutate(ops, revision),
+              sessionId:current?.id}
+          }
+        }, MemoryPanel))
       }
     }
   }

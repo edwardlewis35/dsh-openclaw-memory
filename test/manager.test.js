@@ -1,0 +1,171 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { installManager, manage } from '../src/manager.js'
+
+const active = {workspaceId:'alpha', sessionId:'live'}
+
+async function setup(t) {
+  const old = process.env.DSH_HOME
+  const home = await mkdtemp(join(tmpdir(), 'dsh-manager-'))
+  process.env.DSH_HOME = home
+  t.after(async () => {
+    if (old === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = old
+    await rm(home, {recursive:true, force:true, maxRetries:3})
+  })
+  const spaces = [
+    {id:'alpha', title:'甲', defaultEnvironmentId:'a', sessionIds:['live']},
+    {id:'beta', title:'乙', defaultEnvironmentId:'b', sessionIds:[]}
+  ]
+  const session = {header:{}, cwd:join(home, 'a', '子项目'), events:[], snapshotEvents:() => session.events}
+  const agent = {session, writable:true}
+  const services = {sessions:new Map([['live', session]]), agents:new Map([['live', agent]])}
+  const config = {readOnly:false}
+  const ctx = {
+    workspaceRegistry:{
+      list:() => spaces, get:id => spaces.find(w => w.id === id),
+      environments:{mainDirectory:id => join(home, id)}
+    },
+    workingDirectory:{get:s => s.cwd, host:s => s.host},
+    sandboxPolicy:{resolve:() => ({mode:'workspace-write'})},
+    get:name => services[name]
+  }
+  const canWrite = a => a === agent && a.writable
+  const call = (input, signal) => manage(ctx, config, canWrite, input, signal)
+  const list = (target = active) => call({...target, action:'list'})
+  return {home, ctx, config, canWrite, session, agent, services, call, list}
+}
+
+test('管理页按工作区归属选择当前会话目录，目录切换后拒绝旧表单', async t => {
+  const {home, call, list, session} = await setup(t)
+  const {spaces} = await call({action:'workspaces', sessionId:'live'})
+  assert.deepEqual(spaces.map(w => [w.id, w.current, w.cwd]), [
+    ['alpha', true, join(home, 'a')], ['beta', false, join(home, 'b')]
+  ])
+  const {cwd, scope} = await list()
+  assert.equal(cwd, session.cwd)
+  const save = {...active, action:'create', kind:'long', scope, content:'只属于子项目'}
+  assert.equal((await call(save)).path, 'MEMORY.md')
+  assert.equal((await list()).total, 1)
+  const other = await list({workspaceId:'beta', sessionId:'live'})
+  assert.equal(other.cwd, join(home, 'b'))
+  assert.equal(other.total, 0)
+  assert.equal((await list({workspaceId:'alpha'})).total, 0)
+  await assert.rejects(call({...save, workspaceId:'beta'}), /刷新/)
+  session.cwd = join(home, 'a', '另一个项目')
+  await assert.rejects(call(save), /刷新/)
+  assert.equal((await list()).total, 0)
+})
+
+test('创建、编辑与删除保留日记时间，删除要求明确确认和最新版本', async t => {
+  const {call, list} = await setup(t)
+  const {scope} = await list()
+  const run = input => call({...active, scope, ...input})
+  await run({action:'create', kind:'user', content:'使用中文', trigger:'回复', importance:9})
+  await run({action:'create', kind:'daily', content:'开始测试'})
+  const {items, counts} = await list()
+  assert.deepEqual(counts, {all:2, user:1, daily:1, long:0})
+  const note = items.find(i => i.kind === 'daily')
+  assert.match(note.path, /^memory\/\d{4}-\d{2}-\d{2}\.md$/)
+  assert.match(note.time, /^\d{2}:\d{2}$/)
+  const changed = await run({...note, action:'edit', content:'测试通过'})
+  assert.equal(changed.action, 'updated')
+  await assert.rejects(run({...note, action:'delete', confirm:true}), /刷新/)
+  const [current] = (await list({...active, query:'通过'})).items
+  assert.equal(current.time, note.time)
+  assert.equal(current.content, '测试通过')
+  for (const confirm of [undefined, false, 'true', 1]) {
+    await assert.rejects(run({...current, action:'delete', confirm}), /确认/)
+  }
+  assert.equal((await run({...current, action:'delete', confirm:true})).action, 'removed')
+  const [user] = (await list()).items
+  assert.deepEqual([user.content, user.trigger, user.importance], ['使用中文', '回复', 9])
+  assert.equal((await list()).total, 1)
+})
+
+test('只读开关和会话权限即时生效，无活动代理时核对沙箱与计划模式', async t => {
+  const {ctx, config, agent, session, services, list, call} = await setup(t)
+  async function blocked(target = active) {
+    const {readOnly, scope} = await list(target)
+    assert.equal(readOnly, true)
+    for (const action of ['create', 'edit', 'delete']) {
+      await assert.rejects(call({...target, scope, action, kind:'user', content:'不可保存', confirm:true}), /只读/)
+    }
+  }
+  config.readOnly = true
+  await blocked()
+  config.readOnly = false
+  agent.writable = false
+  await blocked()
+  agent.writable = true
+  session.host = {id:'remote'}
+  await blocked()
+  delete session.host
+  session.header.delegationDepth = 1
+  await blocked()
+  session.header.delegationDepth = 0
+  services.agents.clear()
+  session.events.push({type:'plan/mode', data:{active:true}})
+  await blocked()
+  session.events.push({type:'plan/mode', data:{active:false}})
+  assert.equal((await list()).readOnly, false)
+  ctx.sandboxPolicy.resolve = () => ({mode:'read-only'})
+  await blocked({workspaceId:'beta'})
+  assert.equal((await list()).total, 0)
+})
+
+test('拒绝无效参数、越界路径及已取消的写操作', async t => {
+  const {call, list, home} = await setup(t)
+  const {scope} = await list()
+  for (const bad of [null, [], 'list', {action:'workspaces', sessionId:7},
+    {action:'list', workspaceId:home}, {...active, action:'list', page:-1},
+    {...active, action:'list', kind:'constructor'}]) await assert.rejects(call(bad))
+  const create = {...active, action:'create', kind:'daily', scope, content:'进展'}
+  for (const patch of [{kind:'other'}, {trigger:'触发词'}, {importance:11}, {content:'两行\n正文'},
+    {scope:undefined}, {action:'import'}, {action:'edit', path:'../USER.md', line:1, revision:'0'.repeat(64)}]) {
+    await assert.rejects(call({...create, ...patch}))
+  }
+  await assert.rejects(call(create, AbortSignal.abort()), {name:'AbortError'})
+  assert.equal((await list()).total, 0)
+})
+
+test('原生连接只注册 POST 管理接口，JSON 请求通过真实存储往返且响应禁止缓存', async t => {
+  const {ctx, config, canWrite} = await setup(t)
+  let route
+  ctx.inject = (keys, mount) => {
+    assert.deepEqual(keys, ['connection', 'workspaceRegistry'])
+    mount(ctx)
+  }
+  ctx.effect = start => t.after(start())
+  ctx.connection = {fetch:{register:def => { route = def; return () => { route = undefined } }}}
+  installManager(ctx, config, canWrite)
+  assert.equal(route.path, '/api/openclaw-memory/manage')
+  assert.deepEqual(route.methods, ['POST'])
+  assert.equal(route.requestBody, 'buffered')
+  async function request(body, status, options = {}) {
+    const init = {method:'POST', headers:{'content-type':'application/json; charset=UTF-8'}, body, ...options}
+    const response = await route.fetch(new Request('https://example.invalid' + route.path, init))
+    assert.equal(response.status, status)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    const data = await response.json()
+    if (status >= 400) assert.equal(typeof data.error, 'string')
+    return data
+  }
+  await request(undefined, 405, {method:'GET'})
+  await request('{}', 415, {headers:{'content-type':'text/plain'}})
+  await request('{', 400)
+  await request('{}', 413, {headers:{'content-type':'application/json', 'content-length':'20000'}})
+  await request(JSON.stringify('字'.repeat(6000)), 413)
+  const input = JSON.stringify({...active, action:'list'})
+  const {scope} = await request(input, 200)
+  const write = JSON.stringify({...active, action:'create', scope, kind:'user', content:'绿色主题'})
+  assert.equal((await request(write, 200)).action, 'saved')
+  assert.equal((await request(input, 200)).items[0].content, '绿色主题')
+  config.readOnly = true
+  await request(write, 409)
+  ctx.workspaceRegistry.get = () => { throw Object.assign(new Error('内部路径 /private/data'), {code:'EACCES'}) }
+  assert.doesNotMatch((await request(input, 409)).error, /private|内部路径/)
+})

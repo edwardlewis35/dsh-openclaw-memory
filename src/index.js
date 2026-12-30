@@ -1,6 +1,7 @@
 import { MemoryStore } from './store.js'
 import { search } from './search.js'
 import { installRecall } from './recall.js'
+import { installManager } from './manager.js'
 
 export const name = 'openclaw-memory'
 export const inject = ['tools', 'workingDirectory', 'sandboxPolicy', 'commands']
@@ -180,4 +181,5 @@ export function apply(ctx, input) {
     }
   })
   installRecall(ctx, config, sessionStore, canWrite)
+  if (ctx.inject) installManager(ctx, config, canWrite)
 }

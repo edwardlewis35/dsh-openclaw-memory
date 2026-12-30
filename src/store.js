@@ -97,7 +97,10 @@ async function locked(root, run, signal) {
     signal?.throwIfAborted()
     try { fd = await open(lock, 'wx', 0o600) }
     catch (e) {
-      if (e.code !== 'EEXIST') throw e
+      // Windows can briefly deny creation while another process's unlink is pending.
+      const pending = process.platform === 'win32' && ['EPERM','EACCES','EBUSY'].includes(e.code)
+      if (e.code !== 'EEXIST' && !pending) throw e
+      if (pending && n >= 100) throw e
       if (n >= 100) throw new Error('写入忙，请稍后重试。若进程已异常退出，请检查 .write.lock')
       await delay(25 + Math.random() * 25, undefined, { signal })
     }
@@ -143,6 +146,47 @@ function metadata(trigger, importance) {
   return result
 }
 
+const revisionOf = raw => createHash('sha256').update(raw).digest('hex')
+const PAGE_SIZE = 12
+const fold = text => text.normalize('NFKC').toLowerCase()
+const prefixOf = (row, daily) => row.match(daily ? /^[-*+] +(?:\[(\d\d:\d\d)\] +)?/ : /^[-*+] +/)
+
+// Parse the masked view for both listing and revalidation under the write lock.
+// Only self-contained bullets can be safely changed by a single-line editor.
+function records({path, text, revision}, onlyLine) {
+  const kind = path === 'USER.md' ? 'user' : path === 'MEMORY.md' ? 'long' : 'daily'
+  const rows = text.split('\n'), items = []
+  let fence = '', comment = false
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i], trimmed = row.trim()
+    if (fence) {
+      if (trimmed.startsWith(fence) && !trimmed.slice(fence.length).trim()) fence = ''
+      continue
+    }
+    if (comment) { comment = !row.includes('-->'); continue }
+    fence = trimmed.match(/^(?:~{3,}|\x60{3,})/)?.[0] ?? ''
+    if (row.lastIndexOf('<!--') > row.lastIndexOf('-->')) comment = true
+    if (fence || !trimmed || /^#{1,6}\s|^<!--/.test(trimmed) || (onlyLine && onlyLine !== i + 1)) continue
+    const prefix = prefixOf(row, kind === 'daily')
+    const body = row.slice(prefix?.[0].length ?? 0)
+    const split = body.indexOf('<!--')
+    const content = (split < 0 ? body : body.slice(0, split)).trim()
+    if (!content) continue
+    const tags = split < 0 ? '' : body.slice(split).trim()
+    const fields = tags.length <= 240 && tags.match(/^(?:<!--\s*trigger:\s*([^<>]+?)-->\s*)?(?:<!--\s*importance:\s*(10|[1-9])\s*-->)?$/i)
+    const trigger = fields?.[1]?.trim() || '', importance = fields?.[2] ? Number(fields[2]) : null
+    const next = rows[i + 1] ?? ''
+    let editable = !!(prefix && body.startsWith(content) && fields && !comment && !(kind === 'daily' && trigger)
+      && (!next.trim() || /^(?:[-*+] |#{1,6}\s)/.test(next)))
+    if (editable) {
+      try { checkText(content); metadata(trigger || undefined, importance ?? undefined) }
+      catch { editable = false }
+    }
+    items.push({path, line:i + 1, kind, content, time:prefix?.[1] ?? '', trigger, importance, revision, editable})
+  }
+  return items.reverse()
+}
+
 export class MemoryStore {
   constructor(cwd, home, now = new Date()) {
     this.root = workspaceRoot(cwd, home)
@@ -170,7 +214,7 @@ export class MemoryStore {
     return {path, from, end, totalLines: rows.length, text, truncated: slice.length > text.length || end < rows.length}
   }
 
-  async snapshot(all = true) {
+  async snapshot(all = true, withRevision = false) {
     const docs = [], skipped = []
     if (!await this.prepare(false)) return {docs, skipped}
     const names = new Set([...LONG, ...this.recent])
@@ -189,10 +233,65 @@ export class MemoryStore {
         const bytes = Buffer.byteLength(text)
         if (bytes > remaining) { skipped.push(path); continue }
         remaining -= bytes
-        docs.push({path, text: mask(text)})
+        const doc = {path, text:mask(text)}
+        if (withRevision) doc.revision = revisionOf(text)
+        docs.push(doc)
       } catch { skipped.push(path) }
     }
     return {docs, skipped}
+  }
+
+  async listEntries({query = '', kind = 'all', page = 1} = {}) {
+    const counts = {all:0, user:0, long:0, daily:0}
+    if (typeof query !== 'string' || query.length > 512 || !Number.isSafeInteger(page) || page < 1
+        || typeof kind !== 'string' || !Object.hasOwn(counts, kind)) throw new Error('无效的记忆筛选条件')
+    const words = fold(query).trim().split(/\s+/).filter(Boolean)
+    const {docs, skipped} = await this.snapshot(true, true)
+    let total = 0, last = [], items = []
+    for (const doc of docs) {
+      for (const item of records(doc)) {
+        if (words.length) {
+          const text = fold([item.path, item.content, item.time, item.trigger, item.importance].join(' '))
+          if (!words.every(word => text.includes(word))) continue
+        }
+        counts.all++
+        counts[item.kind]++
+        if (kind !== 'all' && kind !== item.kind) continue
+        if (total % PAGE_SIZE === 0) {
+          last = []
+          if (total / PAGE_SIZE + 1 === page) items = last
+        }
+        if (item.content.length > 1200) item.content = item.content.slice(0, 1200) + '…'
+        last.push(item)
+        total++
+      }
+    }
+    const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+    return {items:page > pages ? last : items, total, page:Math.min(page, pages), pages, counts, skipped}
+  }
+
+  async changeEntry({action, path, line, revision, content, trigger, importance}, signal) {
+    if (!isMemoryPath(path) || !['edit', 'delete'].includes(action) || !Number.isSafeInteger(line) || line < 1
+        || typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)) throw new Error('无效的记忆条目或版本')
+    return this.mutate(path, signal, (lines, raw) => {
+      if (revisionOf(raw) !== revision) throw new Error('文件已变更，请刷新后重试')
+      const [item] = records({path, text:mask(raw)}, line)
+      if (!item?.editable) throw new Error('该行不可编辑，请核对原文件')
+      if (action === 'delete') return {action:'removed', line, row:null}
+      const daily = item.kind === 'daily'
+      const next = content === undefined ? item.content : checkText(content)
+      const tags = trigger === undefined ? item.trigger : trigger
+      const rank = importance === undefined ? item.importance : importance
+      if (daily && tags !== '' && tags !== null) throw new Error('日记不支持触发词')
+      if (next !== item.content && bulletIndex(lines, next, false, daily) >= 0)
+        throw new Error('新正文已经存在，请核对后重试')
+      const old = lines[line - 1], prefix = prefixOf(old, daily)[0]
+      const suffix = tags === item.trigger && rank === item.importance
+        ? old.slice(prefix.length + item.content.length)
+        : metadata(tags === '' || tags === null ? undefined : tags, rank === '' || rank === null ? undefined : rank)
+      const row = prefix + next + suffix
+      return {action:row === old ? 'unchanged' : 'updated', line, row}
+    }, false)
   }
 
   async write({target = 'daily', content, replace, trigger, importance}, signal) {
@@ -230,18 +329,24 @@ export class MemoryStore {
     })
   }
 
-  async mutate(path, signal, update) {
-    await this.prepare(!LONG.includes(path), true)
+  async mutate(path, signal, update, create = true) {
+    if (!await this.prepare(!LONG.includes(path), create)) throw new Error('记忆文件已不存在，请刷新后重试')
     const file = join(this.root, path)
     return locked(this.root, async () => {
       const raw = await readFile(file)
       const eol = raw.includes('\r\n') ? '\r\n' : '\n'
       const lines = raw ? raw.replace(/\r?\n$/, '').split(/\r?\n/) : []
-      const result = update(lines)
+      const {row, ...result} = update(lines, raw)
       if (result.action !== 'unchanged') {
         if (await readFile(file) !== raw) throw new Error('记忆已在外部修改，请重试')
         signal?.throwIfAborted()
-        await commit(file, lines.length ? lines.join(eol) + eol : '')
+        if (row === undefined) await commit(file, lines.length ? lines.join(eol) + eol : '')
+        else {
+          // Preserve even mixed line endings and the absence of a final newline.
+          const chunks = raw.split(/(?<=\n)/), index = result.line - 1
+          chunks[index] = row === null ? '' : row + (chunks[index].match(/\r?\n$/)?.[0] ?? '')
+          await commit(file, chunks.join(''))
+        }
       }
       return {path, ...result}
     }, signal)
