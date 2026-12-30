@@ -40,14 +40,17 @@ export async function manage(ctx, config, canWrite, input, signal) {
   const workspace = typeof workspaceId === 'string' && registry.get(workspaceId)
   if (!workspace) throw new Error('工作区已不可用，请刷新列表')
   const target = targetOf(ctx, registry, workspace, sessionId, config, canWrite)
-  const {store, cwd, readOnly} = target
+  const {cwd, readOnly} = target
+  // scope is the 1.2 workspace identity guard. range is the selected notebook.
+  const {range = 'workspace'} = input
   if (action === 'list') {
     const {kind, page, query} = input
-    return {...await store.listEntries({kind, page, query}), cwd, readOnly, scope:target.scope}
+    return {...await target.store.listEntries({kind, page, query, range}), cwd, readOnly, scope:target.scope}
   }
   if (readOnly) throw new Error('当前处于只读或计划模式，记忆未修改')
   if (scope !== target.scope) throw new Error('工作目录已变化，请刷新后重试')
   signal?.throwIfAborted()
+  const store = target.store.selectScope(range)
   if (action === 'create') {
     if (!['user','long','daily'].includes(input.kind)) throw new Error('请选择记忆类型')
     return store.write({target:input.kind, content, trigger:trigger || undefined, importance:importance ?? undefined}, signal)

@@ -146,7 +146,8 @@ function metadata(trigger, importance) {
   return result
 }
 
-const revisionOf = raw => createHash('sha256').update(raw).digest('hex')
+// A global and a local file can have identical bytes and line numbers.
+const revisionOf = (raw, scope) => createHash('sha256').update(scope === 'global' ? 'global\0' : '').update(raw).digest('hex')
 const PAGE_SIZE = 12
 const fold = text => text.normalize('NFKC').toLowerCase()
 const prefixOf = (row, daily) => row.match(daily ? /^[-*+] +(?:\[(\d\d:\d\d)\] +)?/ : /^[-*+] +/)
@@ -188,12 +189,39 @@ function records({path, text, revision}, onlyLine) {
 }
 
 export class MemoryStore {
-  constructor(cwd, home, now = new Date()) {
-    this.root = workspaceRoot(cwd, home)
-    this.base = resolve(this.root, '..')
+  constructor(cwd, home, now = new Date(), scope = 'workspace') {
+    if (scope !== 'workspace' && scope !== 'global') throw new Error('无效的记忆范围')
+    const local = workspaceRoot(cwd, home)
+    this.cwd = cwd
+    this.scope = scope
+    this.base = resolve(local, '..')
+    // Workspace folders always end in a digest. The fixed sibling never aliases one.
+    this.root = scope === 'global' ? join(this.base, 'global') : local
     this.now = now
     this.today = localDate(now)
     this.recent = [this.today, localDate(now, -1)].map(day => 'memory/' + day + '.md')
+  }
+
+  selectScope(scope = 'workspace') {
+    return scope === this.scope ? this : new MemoryStore(this.cwd, resolve(this.base, '..'), this.now, scope)
+  }
+
+  async snapshotScopes(scope = 'all', all = true, withRevision = false) {
+    const stores = (scope === 'all' ? ['workspace', 'global'] : [scope]).map(key => this.selectScope(key))
+    const docs = [], skipped = []
+    for (const store of stores) {
+      const prefix = store.scope === 'global' ? 'global/' : ''
+      try {
+        const snapshot = await store.snapshot(all, withRevision)
+        for (const doc of snapshot.docs) docs.push({...doc, scope:store.scope})
+        for (const path of snapshot.skipped) skipped.push(prefix + path)
+      } catch (err) {
+        if (stores.length === 1) throw err
+        // An unreadable directory must not suppress the other notebook.
+        skipped.push(store.scope + '/')
+      }
+    }
+    return {docs, skipped}
   }
 
   async prepare(daily, create = false) {
@@ -234,19 +262,20 @@ export class MemoryStore {
         if (bytes > remaining) { skipped.push(path); continue }
         remaining -= bytes
         const doc = {path, text:mask(text)}
-        if (withRevision) doc.revision = revisionOf(text)
+        if (withRevision) doc.revision = revisionOf(text, this.scope)
         docs.push(doc)
       } catch { skipped.push(path) }
     }
     return {docs, skipped}
   }
 
-  async listEntries({query = '', kind = 'all', page = 1} = {}) {
+  async listEntries({query = '', kind = 'all', page = 1, range} = {}) {
     const counts = {all:0, user:0, long:0, daily:0}
     if (typeof query !== 'string' || query.length > 512 || !Number.isSafeInteger(page) || page < 1
         || typeof kind !== 'string' || !Object.hasOwn(counts, kind)) throw new Error('无效的记忆筛选条件')
     const words = fold(query).trim().split(/\s+/).filter(Boolean)
-    const {docs, skipped} = await this.snapshot(true, true)
+    const {docs, skipped} = range === undefined
+      ? await this.snapshot(true, true) : await this.snapshotScopes(range, true, true)
     let total = 0, last = [], items = []
     for (const doc of docs) {
       for (const item of records(doc)) {
@@ -261,6 +290,7 @@ export class MemoryStore {
           last = []
           if (total / PAGE_SIZE + 1 === page) items = last
         }
+        if (doc.scope) item.range = doc.scope
         if (item.content.length > 1200) item.content = item.content.slice(0, 1200) + '…'
         last.push(item)
         total++
@@ -274,7 +304,7 @@ export class MemoryStore {
     if (!isMemoryPath(path) || !['edit', 'delete'].includes(action) || !Number.isSafeInteger(line) || line < 1
         || typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)) throw new Error('无效的记忆条目或版本')
     return this.mutate(path, signal, (lines, raw) => {
-      if (revisionOf(raw) !== revision) throw new Error('文件已变更，请刷新后重试')
+      if (revisionOf(raw, this.scope) !== revision) throw new Error('文件已变更，请刷新后重试')
       const [item] = records({path, text:mask(raw)}, line)
       if (!item?.editable) throw new Error('该行不可编辑，请核对原文件')
       if (action === 'delete') return {action:'removed', line, row:null}

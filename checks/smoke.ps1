@@ -40,21 +40,26 @@ $patch=Join-Path $testDir 'fixture.yml'
     - id: fixture
       name: '$path'
 "@ | Set-Content -LiteralPath $patch -Encoding utf8NoBOM
-$workspace=Join-Path $testDir 'project'
-New-Item -ItemType Directory -Force -Path $workspace | Out-Null
-Push-Location $workspace
-try {
-  Write-Host "Workspace = $workspace"
-  function Invoke-MemoryFixture([string]$Mode,[string]$Task,[string]$Expected) {
+function Invoke-MemoryFixture([string]$Workspace,[string]$Mode,[string]$Task,[string]$Expected) {
+  Push-Location -LiteralPath $Workspace
+  try {
+    Write-Host "Workspace = $Workspace ($Mode)"
     $env:MEMORY_TEST_MODE=$Mode
     $lines = & $cli --profile headless --patch $patch $Task 2>&1
     $status=$LASTEXITCODE
     $lines | Out-Host
-    if ($status -ne 0 -or ($lines -join [Environment]::NewLine) -notmatch $Expected) { throw "Failed stage $Mode" }
-  }
-  Invoke-MemoryFixture write '请记住我偏好松绿色主题' 'WRITE_OK'
-  Invoke-MemoryFixture search '我之前说过喜欢什么主题' 'RECALL_SEARCH_OK'
-  $trace=Get-Content -LiteralPath (Join-Path $env:DSH_HOME 'trace.jsonl') | ForEach-Object { $_ | ConvertFrom-Json }
-  if (@($trace.sessionId | Sort-Object -Unique).Count -ne 2) { throw 'Expected two different sessions' }
-  Write-Output "Evidence in $testDir"
-} finally { Pop-Location }
+    if ($status -ne 0 -or $lines -notcontains $Expected) { throw "Failed stage $Mode" }
+  } finally { Pop-Location }
+}
+$first=Join-Path $testDir 'project-a'
+$second=Join-Path $testDir 'project-b'
+New-Item -ItemType Directory -Path $first,$second | Out-Null
+Invoke-MemoryFixture $first write '请记住我偏好松绿色主题' 'WRITE_OK'
+Invoke-MemoryFixture $first search '我之前说过喜欢什么主题' 'RECALL_SEARCH_OK'
+Invoke-MemoryFixture $first globalWrite '请全局记住我偏好赤铜色主题' 'GLOBAL_WRITE_OK'
+Invoke-MemoryFixture $second secondWrite '请仅在这个项目记住我偏好北极蓝主题' 'SECOND_WRITE_OK'
+Invoke-MemoryFixture $second combinedSearch '有哪些主题设置？' 'GLOBAL_RECALL_ISOLATION_OK'
+$trace=Get-Content -LiteralPath (Join-Path $env:DSH_HOME 'trace.jsonl') | ForEach-Object { $_ | ConvertFrom-Json }
+if (@($trace.sessionId | Sort-Object -Unique).Count -ne 5) { throw 'Expected five different sessions' }
+if (@($trace.cwd | Sort-Object -Unique).Count -ne 2) { throw 'Expected two different working directories' }
+Write-Output "Evidence in $testDir"

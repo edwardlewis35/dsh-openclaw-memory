@@ -132,6 +132,56 @@ test('拒绝无效参数、越界路径及已取消的写操作', async t => {
   assert.equal((await list()).total, 0)
 })
 
+test('从另一工作区管理同一条全局记忆，无权改动同文件同行的局部记录', async t => {
+  const {call, config} = await setup(t)
+  const alpha = active, beta = {workspaceId:'beta'}
+  const list = (at, range='all', filters={}) => call({...at, action:'list', range, ...filters})
+  const a = (await list(alpha)).scope, b = (await list(beta)).scope
+  const entry = {action:'create', kind:'user', content:'通用偏好', trigger:'通用触发词'}
+  await call({...alpha, ...entry, scope:a})
+  assert.equal((await list(beta)).total, 0)
+  await call({...alpha, ...entry, scope:a, range:'global'})
+  const {items:[local,shared], counts} = await list(alpha, 'all', {query:'通用偏好 通用触发词'})
+  assert.deepEqual(counts, {all:2, user:2, daily:0, long:0})
+  assert.deepEqual([local.range,shared.range], ['workspace','global'])
+  assert.equal(shared.path,local.path)
+  assert.equal(shared.line,local.line)
+  assert.notEqual(shared.revision,local.revision)
+  assert.deepEqual((await list(beta)).items,[shared])
+  assert.equal((await list(beta,'workspace')).total,0)
+  const edit = {...beta, ...shared, scope:b, action:'edit', content:'已修改的全局偏好'}
+  await assert.rejects(call({...edit, scope:a}), /工作目录/)
+  await assert.rejects(call({...edit, ...alpha, scope:a, range:'workspace'}), /文件已变更/)
+  config.readOnly=true
+  await assert.rejects(call(edit),/只读/)
+  config.readOnly=false
+  await call(edit)
+  const refreshed = (await list(alpha,'global')).items[0]
+  assert.equal(refreshed.content,edit.content)
+  const remove = {...alpha, scope:a, action:'delete', confirm:true}
+  await assert.rejects(call({...remove, ...shared}),/文件已变更/)
+  await call({...remove, ...refreshed})
+  assert.deepEqual((await list(alpha)).items,[local])
+  assert.equal((await list(beta)).total,0)
+})
+
+test('范围必须明确有效，合并列表跨来源分页，拒绝批量写入', async t => {
+  const {call, list} = await setup(t)
+  const {scope} = await list()
+  const save = {...active, scope, action:'create', kind:'long', content:'样例'}
+  for (const range of [null, '', '../global', 'other', [], {}, 'constructor']) {
+    await assert.rejects(call({...save, range}), /范围/)
+    await assert.rejects(call({...active, action:'list', range}), /范围/)
+  }
+  await assert.rejects(call({...save, range:'all'}), /范围/)
+  for (let i=0; i<14; i++) await call({...save, range:i<7?'workspace':'global', content:'记录'+i})
+  const view = {...active, action:'list', range:'all'}
+  const first = await call(view), second = await call({...view, page:2})
+  assert.deepEqual([first.total, first.items.length, second.items.length], [14,12,2])
+  assert.equal(new Set([...first.items, ...second.items].map(item=>item.content)).size, 14)
+  assert.equal(second.items[0].range,'global')
+})
+
 test('原生连接只注册 POST 管理接口，JSON 请求通过真实存储往返且响应禁止缓存', async t => {
   const {ctx, config, canWrite} = await setup(t)
   let route

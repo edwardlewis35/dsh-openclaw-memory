@@ -17,6 +17,41 @@ async function fixture(t) {
   return { dir, home, cwd, store, root: store.root }
 }
 
+test('global storage is shared only within one data home and serializes writers from different projects', async t => {
+  const {store,dir,home} = await fixture(t)
+  const other = new MemoryStore(join(dir,'global'),home,now)
+  const separate = new MemoryStore(store.cwd,join(dir,'another-home'),now)
+  const shared = store.selectScope('global')
+  assert.equal(shared.root,join(home,'openclaw-memory','global'))
+  assert.notEqual(shared.root,other.root)
+  assert.equal(shared.selectScope('workspace').root,store.root)
+  assert.deepEqual(await other.snapshotScopes(),{docs:[], skipped:[]})
+  assert.deepEqual(await readdir(dir),[])
+  await Promise.all(Array.from({length:8},(_,i)=>
+    (i%2 ? store : other).selectScope('global').write({content:'并行记录 '+i})))
+  assert.equal((await other.listEntries({range:'global'})).total,8)
+  assert.equal((await store.listEntries({range:'workspace'})).total,0)
+  assert.deepEqual(await separate.snapshotScopes(),{docs:[],skipped:[]})
+  assert.deepEqual(await readdir(shared.root),['memory'])
+})
+
+test('a linked global directory cannot expose unrelated notes or block workspace recall', async t => {
+  const {store,dir} = await fixture(t)
+  const outside = join(dir,'unrelated')
+  await mkdir(outside)
+  await writeFile(join(outside,'USER.md'),'- 外部资料')
+  await store.write({target:'user',content:'项目资料'})
+  const shared = store.selectScope('global')
+  await symlink(outside,shared.root,process.platform==='win32'?'junction':'dir')
+  await assert.rejects(shared.write({target:'user',content:'拒绝写入'}))
+  assert.equal(await readFile(join(outside,'USER.md'),'utf8'),'- 外部资料')
+  const {docs,skipped} = await store.snapshotScopes()
+  assert.deepEqual(skipped,['global/'])
+  assert.deepEqual(docs.map(d=>d.scope),['workspace'])
+  assert.match(docs[0].text,/项目资料/)
+  assert.doesNotMatch(JSON.stringify(docs),/外部资料/)
+})
+
 test('same-named workspaces are isolated and reads on an empty store create no files', async t => {
   const { store, dir, cwd, home, root } = await fixture(t)
   const other = new MemoryStore(join(dir, 'b', '中文项目'), home, now)

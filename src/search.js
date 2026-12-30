@@ -21,7 +21,7 @@ function* terms(text, singles) {
 
 // Keep separate bullets independent. Retain source coordinates even when metadata
 // is removed or a long line spans multiple snippets.
-function* entries({ path, text }) {
+function* entries({ path, text, scope = 'workspace' }) {
   const lines = text.split(/\r?\n/)
   for (let i = 0; i < lines.length;) {
     if (!lines[i].trim()) { i++; continue }
@@ -39,22 +39,22 @@ function* entries({ path, text }) {
     }).trim()
     for (let offset = 0; offset < body.length; offset += 620) {
       const snippet = body.slice(offset, offset + 700)
-      yield { path, startLine, endLine: i, snippet, importance, trigger }
+      yield { path, scope, startLine, endLine: i, snippet, importance, trigger }
       if (offset + 700 >= body.length) break
     }
   }
 }
 
-function result({path, startLine, endLine, snippet}, score) {
-  const citation = path + '#L' + startLine + (startLine === endLine ? '' : '-L' + endLine)
-  return {path, startLine, endLine, snippet, score, citation}
+function result({path, scope, startLine, endLine, snippet}, score) {
+  const citation = (scope === 'global' ? 'global/' : '') + path + '#L' + startLine + (startLine === endLine ? '' : '-L' + endLine)
+  return {path, scope, startLine, endLine, snippet, score, citation}
 }
 
 function top(hits, limit) {
   const seen = new Set(), citations = new Set(), out = []
   for (const hit of hits.sort((a, b) => b.score - a.score)) {
     if (out.length >= limit) break
-    const key = normalize(hit.snippet).replace(/^[-*+] (?:\[\d\d:\d\d\] )?/, '')
+    const key = hit.scope + '/' + normalize(hit.snippet).replace(/^[-*+] (?:\[\d\d:\d\d\] )?/, '')
     if (seen.has(key) || citations.has(hit.citation)) continue
     out.push(hit)
     citations.add(hit.citation)

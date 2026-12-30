@@ -68,6 +68,77 @@ test('五个工具、用户命令、跨会话召回、去重和修订', async t 
   assert.deepEqual(h.warnings, [])
 })
 
+test('工具默认只改工作区，共享范围可精确读写、修订、删除和跨项目搜索', async t => {
+  const h = await setup(t)
+  const common = {target:'user', content:'共享测试'}
+  assert.equal((await h.call('write', common)).scope, 'workspace')
+  assert.equal((await h.call('write', {...common, scope:'global'})).scope, 'global')
+  const local = await h.call('status', {})
+  const global = await h.call('status', {scope:'global'})
+  assert.notEqual(local.root, global.root)
+  assert.equal(global.count, 1)
+  const {results} = await h.call('search', {query:'共享测试'})
+  assert.deepEqual(results.map(hit => hit.citation).sort(), ['USER.md#L3', 'global/USER.md#L3'])
+  for (const {scope, path} of results) {
+    assert.equal(path, 'USER.md')
+    assert.equal((await h.call('get', {scope, path, from:3})).text, '- 共享测试')
+    assert.equal((await h.call('search', {scope, query:'共享测试'})).results.length, 1)
+  }
+  await h.call('write', {scope:'global', target:'user', replace:'共享测试', content:'更新共享测试'})
+  assert.equal((await h.call('get', {path:'USER.md', from:3})).text, '- 共享测试')
+  await h.call('forget', {path:'USER.md', content:'共享测试'})
+  h.session.cwd = join(h.home, '项目二')
+  assert.equal((await h.call('status', {})).count, 0)
+  assert.equal((await h.call('search', {scope:'all',query:'更新共享测试'})).results[0].scope, 'global')
+  await h.call('forget', {scope:'global', path:'USER.md', content:'更新共享测试'})
+  assert.equal((await h.call('search', {query:'更新共享测试'})).results.length, 0)
+})
+
+test('/memory 支持限定范围、跨范围检索、按行读取和精确遗忘', async t => {
+  const h = await setup(t)
+  assert.match((await h.cmd('global user 记忆甲')).text, /已保存 global\/USER.md#L3/)
+  assert.match((await h.cmd('workspace user 记忆乙')).text, /已保存 USER.md#L3/)
+  assert.match((await h.cmd('global status')).text, /全局共享/)
+  const both = await h.cmd('search 记忆')
+  assert.match(both.text, /记忆甲/)
+  assert.match(both.text, /记忆乙/)
+  assert.doesNotMatch((await h.cmd('global search 记忆')).text, /记忆乙/)
+  assert.doesNotMatch((await h.cmd('workspace search 记忆')).text, /记忆甲/)
+  assert.match((await h.cmd('global get USER.md 3 1')).text, /记忆甲/)
+  assert.match((await h.cmd('get USER.md 3')).text, /记忆乙/)
+  assert.equal((await h.cmd('forget USER.md 记忆甲')).kind, 'error')
+  assert.equal((await h.cmd('global forget USER.md 记忆甲')).kind, 'success')
+  assert.doesNotMatch((await h.cmd('search 记忆')).text, /记忆甲/)
+  for (const bad of ['global get USER.md 0', 'global status 多余参数', 'all long 保存', 'global search']) {
+    assert.equal((await h.cmd(bad)).kind, 'error')
+  }
+})
+
+test('范围严格校验，计划模式及只读策略同时保护全局与工作区', async t => {
+  const h = await setup(t)
+  for (const scope of ['global/', 'GLOBAL', null, {}, 1]) {
+    await assert.rejects(h.call('search', {scope, query:'测试'}))
+  }
+  for (const [name, args] of [['write', {content:'测试'}], ['forget', {path:'USER.md', content:'测试'}],
+    ['get', {path:'USER.md'}], ['status', {}]]) {
+    await assert.rejects(h.call(name, {...args, scope:'all'}))
+  }
+  await assert.rejects(h.call('get', {path:'global/USER.md'}))
+  await assert.rejects(h.call('write', {target:'invalid', content:'测试'}))
+  for (const mode of ['plan', 'read-only']) {
+    h.event('plan/mode', {active:mode === 'plan'})
+    if (mode === 'read-only') h.session.mode = mode
+    for (const scope of ['workspace', 'global']) {
+      assert.equal((await h.call('status', {scope})).readOnly, true)
+      await assert.rejects(h.call('write', {scope, content:'测试'}), /只读/)
+      await assert.rejects(h.call('forget', {scope, path:'USER.md', content:'测试'}), /只读/)
+      assert.equal((await h.cmd(scope + ' daily 测试')).kind, 'error')
+      assert.equal((await h.cmd(scope + ' forget USER.md 测试')).kind, 'error')
+      assert.equal((await h.cmd(scope + ' search 测试')).kind, 'success')
+    }
+  }
+})
+
 test('目录切换、子代理、远程会话和受限工具目录均不会自动读到原有记忆', async t => {
   const h = await setup(t)
   await h.call('write', {target:'user',content:'独有信息'})
