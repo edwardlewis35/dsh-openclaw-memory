@@ -1,0 +1,9 @@
+- insert:
+    - id: openclaw-memory
+      name: dsh-openclaw-memory
+      config:
+        autoRecall: true
+        flushReminder: true
+        contextChars: 3600
+        halfLifeDays: 30
+        readOnly: false

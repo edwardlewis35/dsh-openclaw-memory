@@ -1,0 +1,31 @@
+{
+  "name": "dsh-openclaw-memory",
+  "version": "1.0.0",
+  "description": "分工作区的 Markdown 长期记忆、用户偏好、每日笔记及中英文检索，支持会话自动召回。",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "cordis.patch.yml",
+    "README.md",
+    "icon.svg"
+  ],
+  "icon": "./icon.svg",
+  "engines": {
+    "node": ">=22.12.0",
+    "dsh": ">=0.4.0-rc.2 <0.5.0-0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
