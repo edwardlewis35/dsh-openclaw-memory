@@ -109,6 +109,9 @@ async function locked(root, run, signal) {
   finally { await fd.close(); await unlink(lock) }
 }
 
+export const syncFiles = {directory, readFile, commit, locked}
+export const syncKey = ({path,row}) => createHash('sha256').update(path).update('\0').update(row).digest('hex')
+
 function plain(line, daily) {
   return line.replace(daily ? /^[-*+] +(?:\[\d\d:\d\d\] +)?/ : /^[-*+] +/, '')
     .replace(/\s*<!--\s*(?:trigger|importance):.*?-->/gi, '').trim()
@@ -188,6 +191,130 @@ function records({path, text, revision}, onlyLine) {
   return items.reverse()
 }
 
+const dated = /^memory\/(\d{4}-\d{2}-\d{2})\.md$/
+function syncPath(path) {
+  if (LONG.includes(path)) return true
+  const date = typeof path === 'string' && dated.exec(path)?.[1]
+  if (!date) return false
+  const day = new Date(date + 'T00:00:00Z')
+  return Number.isFinite(day.getTime()) && day.toISOString().startsWith(date)
+}
+
+// Allow only the two metadata comments parsed by records(). No other markup,
+// line breaks, invisible controls or invalid UTF-16 can cross the sync boundary.
+function syncable(item, row) {
+  return item?.editable && row.length <= 1100 && row.isWellFormed()
+    && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(row) && !/[<>]/.test(item.content)
+    && !credential.test(row.normalize('NFKC'))
+    && (!item.time || /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(item.time))
+}
+
+export function validateSyncEntry(entry) {
+  const {path, row} = entry ?? {}
+  if (!syncPath(path) || typeof row !== 'string' || row.length > 1100 ||
+      !syncable(records({path, text:row})[0], row)) throw new Error('同步记忆路径、正文或标签不合法')
+  return {path, row}
+}
+
+function syncRows(path, raw) {
+  const rows = raw.split(/\r?\n/)
+  const lines = new Map()
+  for (const item of records({path, text:mask(raw)}).reverse()) {
+    const row = rows[item.line - 1]
+    if (syncable(item, row)) lines.set(item.line, row)
+  }
+  return lines
+}
+
+const sameRows = (a, b) => a.size === b.size && [...a].every(row => b.has(row))
+
+function syncGroups(entries) {
+  if (!Array.isArray(entries)) throw new Error('同步记忆清单无效')
+  const groups = new Map()
+  for (const entry of entries) {
+    const {path, row} = validateSyncEntry(entry)
+    if (!groups.has(path)) groups.set(path, new Set())
+    groups.get(path).add(row)
+  }
+  return groups
+}
+
+// Unlike normal recall, incomplete scans must fail. A skipped file could be
+// mistaken for a deletion on every other device.
+async function syncScan(store) {
+  const names = (await readdir(store.root)).filter(name => LONG.includes(name))
+  if (await store.prepare(true)) {
+    for (const name of (await readdir(join(store.root, 'memory'))).sort()) {
+      const path = 'memory/' + name
+      if (dated.test(path)) names.push(path)
+    }
+  }
+  if (names.length > 512) throw new Error('同步记忆文件超过扫描上限')
+  const files = new Map()
+  let size = 0
+  for (const path of names) {
+    if (!syncPath(path)) throw new Error('日记日期无效，请检查后同步')
+    const file = join(store.root, path)
+    const raw = await readFile(file)
+    if (!await stat(file)) throw new Error('同步期间文件已丢失，请重试')
+    size += Buffer.byteLength(raw)
+    if (size > 2 * 1024 * 1024) throw new Error('同步记忆超过 2 MiB 扫描上限')
+    files.set(path, {raw, lines:syncRows(path, raw)})
+  }
+  return files
+}
+
+function syncText(path, raw, lines, desired) {
+  const chunks = raw.split(/(?<=\n)/)
+  const existing = new Set(lines.values())
+  for (const [line, row] of lines) if (!desired.has(row)) chunks[line - 1] = ''
+  let text = chunks.join('')
+  const additions = [...desired].filter(row => !existing.has(row))
+  if (additions.length) {
+    const eol = raw.includes('\r\n') ? '\r\n' : '\n'
+    if (!raw) text = '# ' + (path === 'USER.md' ? '用户偏好' : path === 'MEMORY.md' ? '长期记忆' : path.slice(7, -3)) + eol + eol
+    if (text && !text.endsWith('\n')) text += eol
+    text += additions.join(eol) + eol
+  }
+  if (Buffer.byteLength(text) > MAX_BYTES) throw new Error('同步后记忆文件将超过 256 KiB')
+  if (text !== raw && !sameRows(new Set(syncRows(path, text).values()), desired))
+    throw new Error('同步会改变手写内容的结构，请检查记忆文件')
+  return text
+}
+
+async function writeSyncChanges(store, changes, signal) {
+  if (!changes.length) return
+  if (changes.some(c => dated.test(c.path))) await store.prepare(true, true)
+  const backups = join(store.root, '.sync-backups')
+  const dir = join(backups, Date.now() + '-' + randomUUID())
+  if (changes.some(c => c.existed)) {
+    await directory(backups, true)
+    await mkdir(dir, {mode:0o700})
+    for (const c of changes) {
+      if (!c.existed) continue
+      if (dated.test(c.path)) await directory(join(dir, 'memory'), true)
+      await commit(join(dir, c.path), c.raw)
+    }
+  }
+  const written = []
+  try {
+    for (const c of changes) {
+      if (await readFile(c.file) !== c.raw || !!await stat(c.file) !== c.existed)
+        throw new Error('记忆已在外部修改，请重新同步')
+      signal?.throwIfAborted()
+      await commit(c.file, c.text)
+      written.push(c)
+    }
+  } catch (error) {
+    for (const c of written.reverse()) {
+      if (await readFile(c.file) !== c.text) continue
+      if (c.existed) await commit(c.file, c.raw)
+      else await unlink(c.file)
+    }
+    throw error
+  }
+}
+
 export class MemoryStore {
   constructor(cwd, home, now = new Date(), scope = 'workspace') {
     if (scope !== 'workspace' && scope !== 'global') throw new Error('无效的记忆范围')
@@ -204,6 +331,51 @@ export class MemoryStore {
 
   selectScope(scope = 'workspace') {
     return scope === this.scope ? this : new MemoryStore(this.cwd, resolve(this.base, '..'), this.now, scope)
+  }
+
+  async syncEntries({known, paths = []} = {}) {
+    if (!await this.prepare(false)) return []
+    return locked(this.root, async () => {
+      const entries = []
+      const files = await syncScan(this)
+      if (paths.some(path => !files.has(path))) throw new Error('已同步的本地文件缺失，请恢复原文件后重试。')
+      for (const [path, {lines,raw}] of files) {
+        if (known?.size) {
+          // A hand-edited bullet can become a multiline or protected record
+          // without being deleted. Do not propagate that as a remote removal.
+          const rows = raw.split(/\r?\n/)
+          for (const [index,row] of rows.entries()) {
+            if (!lines.has(index + 1) && known.has(syncKey({path,row})))
+              throw new Error('已有记忆变为只读或多行格式，请先核对原文件。')
+          }
+        }
+        for (const row of new Set(lines.values())) entries.push({path, row})
+      }
+      return entries
+    })
+  }
+
+  async applySync(before, after, signal) {
+    const previous = syncGroups(before), desired = syncGroups(after)
+    signal?.throwIfAborted()
+    await this.prepare(false, true)
+    return locked(this.root, async () => {
+      const files = await syncScan(this)
+      const changes = []
+      const paths = new Set([...files.keys(), ...previous.keys(), ...desired.keys()])
+      if (paths.size > 512) throw new Error('同步记忆文件超过扫描上限')
+      let size = 0
+      for (const path of paths) {
+        const {raw = '', lines = new Map()} = files.get(path) ?? {}
+        if (!sameRows(new Set(lines.values()), previous.get(path) ?? new Set()))
+          throw new Error('本地记忆已变化，请重新同步')
+        const text = syncText(path, raw, lines, desired.get(path) ?? new Set())
+        size += Buffer.byteLength(text)
+        if (size > 2 * 1024 * 1024) throw new Error('同步后记忆将超过 2 MiB')
+        if (text !== raw) changes.push({path, file:join(this.root, path), existed:files.has(path), raw, text})
+      }
+      await writeSyncChanges(this, changes, signal)
+    }, signal)
   }
 
   async snapshotScopes(scope = 'all', all = true, withRevision = false) {

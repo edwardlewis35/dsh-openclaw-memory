@@ -2,7 +2,9 @@
 
 `dsh-openclaw-memory` 为 DeepSeek Harness 0.4 提供本地 Markdown 记忆。你可以让所有工作区共享语言偏好，把项目规范和进度留在各自的工作区。新会话自动召回两处的相关笔记，无需部署检索服务。
 
-**[下载 v1.3.0 安装包](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.3.0/dsh-openclaw-memory-1.3.0.tgz)** · [版本说明](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/tag/v1.3.0) · [记忆管理截图](#记忆管理) · [命令示例](#先试一遍)
+**[下载 v1.4.0 安装包](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.4.0/dsh-openclaw-memory-1.4.0.tgz)** · [版本说明](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/tag/v1.4.0) · [Gist 多端同步](#gist-多端同步) · [记忆管理截图](#记忆管理) · [命令示例](#先试一遍)
+
+v1.4.0 新增可选的加密双向同步。默认只在本机存储，升级后无需迁移，未连接时插件不会向 GitHub 发送记忆。
 
 ## 安装教程
 
@@ -10,27 +12,27 @@
 
 ### 通过插件页安装
 
-1. 打开 [v1.3.0 发布页](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/tag/v1.3.0)，在 **Assets** 下下载 **[dsh-openclaw-memory-1.3.0.tgz](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.3.0/dsh-openclaw-memory-1.3.0.tgz)**。保留原文件，无需解压。建议放在固定的本地目录，方便以后重新安装。
+1. 打开 [v1.4.0 发布页](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/tag/v1.4.0)，在 **Assets** 下下载 **[dsh-openclaw-memory-1.4.0.tgz](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.4.0/dsh-openclaw-memory-1.4.0.tgz)**。保留原文件，无需解压。建议放在固定的本地目录，方便以后重新安装。
 2. 打开 DeepSeek Harness，点击左侧 **插件**，再点击右上角 **添加插件**。在输入框粘贴 `file:` 加安装包的完整路径。例如文件保存在 `C:\DSH` 时，填写下面这一行。使用自己的实际路径，不加引号。
 
    ```text
-   file:C:\DSH\dsh-openclaw-memory-1.3.0.tgz
+   file:C:\DSH\dsh-openclaw-memory-1.4.0.tgz
    ```
 
-3. 点击 **安装**，等界面显示 **已安装** 和 **版本 1.3.0**，再点击 **立即启用**。若界面尚未更新，请完全退出并重新打开 Harness。
-4. 进入 **插件 → 已安装 → 工作区记忆 · OpenClaw Memory → 设置**。看到 **记忆管理** 和 **记忆设置** 两个选项卡后，就可以[新增第一条记忆](#记忆管理)了。在标准智能体会话中输入 `/memory` 也能检查记忆目录和读写状态。
+3. 点击 **安装**，等界面显示 **已安装** 和 **版本 1.4.0**，再点击 **立即启用**。若界面尚未更新，请完全退出并重新打开 Harness。
+4. 进入 **插件 → 已安装 → 工作区记忆 · OpenClaw Memory → 设置**。会看到 **记忆管理**、**记忆设置** 和 **Gist 同步**。可以先[新增第一条记忆](#记忆管理)，也可以在标准智能体会话中输入 `/memory` 检查记忆目录和读写状态。
 
 **从旧版升级** 时，若插件页提示先卸载第三方插件，可先卸载旧版本，再按上面的步骤安装。笔记独立保存在 `DSH_HOME` 下，卸载插件会保留笔记，旧版的工作区记录也不会自动变成全局记录。
 
 ### Windows 离线安装
 
-已经通过插件页安装的用户可以跳过这一步。首次使用请先启动一次桌面版完成初始化，然后完全退出。将下载的 `.tgz` 保存在固定目录，在该目录打开 PowerShell，执行以下命令。命令会校验安装包并调用桌面版自带的 CLI。
+已经通过插件页安装的用户可以跳过这一步。首次使用请先启动一次桌面版完成初始化，然后完全退出。将安装包和 [SHA-256 校验文件](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.4.0/dsh-openclaw-memory-1.4.0.tgz.sha256) 保存在同一固定目录，在该目录打开 PowerShell，执行以下命令。命令会校验安装包并调用桌面版自带的 CLI。
 
 ```powershell
-$archive = (Resolve-Path -LiteralPath '.\dsh-openclaw-memory-1.3.0.tgz' -ErrorAction Stop).Path
-$expected = '6ed3ea7b4ea785a67717ba238d8f36d0b6f489a2c6a1b81ea2487c370ccf57e5'
+$archive = (Resolve-Path -LiteralPath '.\dsh-openclaw-memory-1.4.0.tgz' -ErrorAction Stop).Path
+$expected = ((Get-Content -LiteralPath "$archive.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) {
-    throw 'SHA-256 mismatch. Download the v1.3.0 package again.'
+    throw 'SHA-256 mismatch. Download the v1.4.0 package again.'
 }
 $cli = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
 & $cli plugin --profile desktop add "file:$archive" --offline
@@ -45,7 +47,39 @@ $cli = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\resources\runtime\
 | 当前工作区 | 同一工作目录的本地会话 | 项目规范、构建命令、调试进度 |
 | 全局（所有工作区） | 共用同一个 `DSH_HOME` 的所有本地工作区 | 通用语言偏好、日期格式、跨项目约定 |
 
-两个范围均支持用户偏好、长期记忆和日记。旧版本的记录继续保留在原工作区，升级不会自动共享。全局内容也可能随其他工作区的请求发送给当前模型，请勿放入项目机密。全局记忆保存在本机，不会自动同步到其他设备。
+两个范围均支持用户偏好、长期记忆和日记。旧版本的记录继续保留在原工作区，升级不会自动共享。全局内容也可能随其他工作区的请求发送给当前模型，请勿放入项目机密。要在不同设备上共享，请分别连接需要同步的范围。
+
+## Gist 多端同步
+
+在插件设置中打开 **Gist 同步**。每个范围单独连接。仅连接全局记忆时，插件不会上传项目笔记。同步由 Harness 主机执行，聊天中的模型无法调用同步接口。
+
+<img src="docs/screenshots/gist-sync.png" alt="Gist 同步页，可选择全局或工作区、新建或关联已有 Gist，填写令牌和同步口令" width="606">
+
+### 第一台设备
+
+1. 使用自己的 GitHub 账号，在 [GitHub 令牌设置](https://github.com/settings/personal-access-tokens/new) 创建令牌。细粒度令牌需要账户权限 **Gists → Read and write**，传统令牌需要 `gist` 权限。无需授予仓库代码权限。[GitHub Gist 接口说明](https://docs.github.com/en/rest/gists/gists)
+2. 选择 **全局记忆** 或 **工作区记忆**。工作区模式下，选择本机目录对应的工作区，再填工作区同步名，例如 `paper-notes`。请为不同项目使用不同的名字。
+3. 选 **新建 Gist**，填入令牌和自设的独立强口令（12–256 个字符），点击 **创建并连接**。这一步只在 GitHub 创建带加密验证文件的 Secret Gist。保存页面显示的 Gist ID，并将口令存入密码管理器。不要把令牌或口令发到聊天中。
+4. 选择 **仅手动** 或 **每 5、15、60 分钟**，再点击 **立即同步**。第一次同步会合并两端已有条目，后续同步会传播修改和删除。建议首次操作前备份笔记。选择频率后需执行一次同步才能生效。
+
+### 其他设备
+
+1. 安装同一版本插件，选择相同范围。选 **关联已有 Gist**，粘贴 Gist ID（只填十六进制 ID）。工作区模式下填写完全相同的同步名，目录路径可以不同。
+2. 用同一 GitHub 账号有 Gists 读写权限的令牌和第一台设备的同步口令，点击 **关联并连接**，再点 **立即同步**。各设备可以使用各自的令牌。
+3. 在 **记忆管理** 中点 **刷新** 核对。两台设备刚好同时提交时，再各同步一次即可看到对方的改动。想让同一 Gist 也同步其他范围，可切换范围后再次关联。不同范围的记录分开合并，拥有 Gist 和口令的人可以解密该 Gist 的全部范围。
+
+### 暂停、恢复和冲突
+
+- **锁定** 会停止所选范围在本次运行中的定时任务，释放凭据，保留绑定。插件不会把令牌和口令保存到配置文件。每次重启 Harness 或重新加载插件后，请重新输入令牌及口令，选择频率，点击 **解锁并同步**。
+- **断开连接** 会解除本机该范围的绑定，保留两端的笔记。再次关联按首次合并处理，本地仍保留的旧内容可能再次上传。不要在设备间复制 `.gist-sync` 目录，每台设备应单独关联。
+- 每台设备的每个绑定使用独立的加密文件。相同文件内完全相同的行去重。并发改写同一条时保留不同的新版本，可在管理页核对后删除多余的记录。删除通过同步记录传播，不会清除 GitHub 修订历史、备份或旧的聊天内容。
+- 只读和计划模式会阻止同步。自动同步遇错会暂停，可点 **刷新状态** 查看原因。若文件缺失、已同步的行变成复杂段落、设备文件回退或口令不匹配，先核对文件、范围及绑定，再手动重试。同步覆盖旧笔记前，会在该范围的 `.sync-backups` 中留下本机备份，按需自行清理。
+
+### 同步边界
+
+- [Secret Gist 知道链接即可读取](https://docs.github.com/en/get-started/writing-on-github/editing-and-sharing-content-with-gists/creating-gists)。插件在 Harness 主机使用 scrypt 派生密钥，并用 AES-256-GCM 加密同步数据。GitHub 仍能看到文件数量、大小和更新时间。请保管独立的强口令，丢失后无法借助 GitHub 令牌找回。只关联由此插件创建的 Secret Gist，切勿转为公开。
+- 仅交换 `USER.md`、`MEMORY.md` 和 `memory/YYYY-MM-DD.md` 的可识别独立列表行，包括时间、触发词及重要度。手写段落、代码块、含尖括号的正文、已识别的疑似凭据和其他文件不参与同步。敏感信息过滤有局限，请勿用记忆库保存密码或密钥。
+- 每范围最多 3000 条、512 个文件、2 MiB 正文，单个 Markdown 文件最多 256 KiB。每个绑定的同步数据加密前最多 700 KiB，包括修改和删除历史。一个 Gist 最多容纳 100 个绑定文件，密文合计最多 8 MiB。文件过大或被 GitHub 截断时会停止同步。
 
 ## 记忆管理
 
@@ -157,7 +191,7 @@ memory/
 
 ## 源码安装、配置和卸载
 
-如需从源码安装，请下载并解压 [v1.3.0 源码](https://github.com/edwardlewis35/dsh-openclaw-memory/archive/refs/tags/v1.3.0.zip)，在包含 `install.ps1` 的目录打开 PowerShell 7。完全退出桌面端后，选择下方对应的命令。脚本使用桌面自带运行时，备份插件清单和锁文件，优先使用上级目录的同版本 tgz，缺少时由本地源码打包。脚本不会重启应用。
+如需从源码安装，请下载并解压 [v1.4.0 源码](https://github.com/edwardlewis35/dsh-openclaw-memory/archive/refs/tags/v1.4.0.zip)，在包含 `install.ps1` 的目录打开 PowerShell 7。完全退出桌面端后，选择下方对应的命令。脚本使用桌面自带运行时，备份插件清单和锁文件，优先使用上级目录的同版本 tgz，缺少时由本地源码打包。脚本不会重启应用。
 
 ```powershell
 # 安装或更新
@@ -169,7 +203,7 @@ pwsh -File .\install.ps1
 pwsh -File .\install.ps1 -Uninstall
 ```
 
-使用安装脚本时，安装包副本保存在 DSH_HOME 下的 `plugin-sources`，配置备份位于 `plugin-backups/dsh-openclaw-memory/`。卸载保留记忆文件。若要只在其他配置安装，使用对应环境的命令，例如 `dsh plugin --profile web add "file:/absolute/path/dsh-openclaw-memory-1.3.0.tgz"`。
+使用安装脚本时，安装包副本保存在 DSH_HOME 下的 `plugin-sources`，配置备份位于 `plugin-backups/dsh-openclaw-memory/`。卸载保留记忆文件。若要只在其他配置安装，使用对应环境的命令，例如 `dsh plugin --profile web add "file:/absolute/path/dsh-openclaw-memory-1.4.0.tgz"`。
 
 推荐使用图形设置。若需要直接编辑文件，可将以下条目合并进对应 profile 的 `cordis.patch.yml` 顶层数组。已有相同 id 时只更新对应字段，保留其他内容。若文件仅为 `[]`，可用下面的数组替代。刷新配置或重启后生效。
 

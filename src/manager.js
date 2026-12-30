@@ -1,5 +1,6 @@
 import { basename } from 'node:path'
 import { MemoryStore } from './store.js'
+import { SyncController } from './sync.js'
 
 const endpoint = '/api/openclaw-memory/manage'
 const maxBytes = 16 * 1024
@@ -26,7 +27,19 @@ function targetOf(ctx, registry, workspace, sessionId, config, canWrite) {
   return {store, cwd, scope:basename(store.root), readOnly:!!readOnly}
 }
 
-export async function manage(ctx, config, canWrite, input, signal) {
+// Timers retain only registry identifiers, not the request containing secrets.
+function permission(ctx, config, canWrite, workspaceId, sessionId, expected) {
+  return () => {
+    const registry = ctx.workspaceRegistry
+    const workspace = registry.get(workspaceId)
+    if (!workspace) throw new Error('工作区已不可用，已暂停同步。')
+    const target = targetOf(ctx, registry, workspace, sessionId, config, canWrite)
+    if (target.scope !== expected) throw new Error('工作目录已变化，请重新确认同步范围。')
+    if (target.readOnly) throw new Error('当前处于只读或计划模式，已暂停同步。')
+  }
+}
+
+export async function manage(ctx, config, canWrite, input, signal, sync) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('无效的管理请求')
   const {action, workspaceId, sessionId, scope, path, line, revision, content, trigger, importance} = input
   const registry = ctx.workspaceRegistry
@@ -41,6 +54,13 @@ export async function manage(ctx, config, canWrite, input, signal) {
   if (!workspace) throw new Error('工作区已不可用，请刷新列表')
   const target = targetOf(ctx, registry, workspace, sessionId, config, canWrite)
   const {cwd, readOnly} = target
+  if (['syncStatus','syncConnect','syncRun','syncLock','syncDisconnect'].includes(action)) {
+    if (!sync || !['workspace','global'].includes(input.range)) throw new Error('请选择要同步的范围')
+    if (action !== 'syncStatus' && scope !== target.scope) throw new Error('工作目录已变化，请刷新后重试')
+    const guard = permission(ctx, config, canWrite, workspaceId, sessionId, target.scope)
+    const status = await sync.run(target.store.selectScope(input.range), input, guard, signal)
+    return {...status, cwd, readOnly, scope:target.scope}
+  }
   // scope is the 1.2 workspace identity guard. range is the selected notebook.
   const {range = 'workspace'} = input
   if (action === 'list') {
@@ -66,27 +86,31 @@ export function installManager(ctx, config, canWrite) {
   // Exact routes on the shared DSH connection are authenticated and owner-only.
   // The optional injection leaves headless profiles independent of the Web UI.
   ctx.inject(['connection','workspaceRegistry'], scope => {
-    scope.effect(() => scope.connection.fetch.register({
-      path:endpoint, methods:['POST'], requestBody:'buffered',
-      async fetch(request) {
-        if (request.method !== 'POST') return reply({error:'请求方式错误'},405)
-        if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
-          return reply({error:'需要 JSON 请求'},415)
-        if (Number(request.headers.get('content-length')) > maxBytes) return reply({error:'内容太长'},413)
-        let input
-        try {
-          const raw = await request.arrayBuffer()
-          if (raw.byteLength > maxBytes) return reply({error:'内容太长'},413)
-          input = JSON.parse(new TextDecoder().decode(raw))
-        } catch { return reply({error:'无法读取请求'},400) }
-        try {
-          return reply(await manage(scope, config, canWrite, input, request.signal))
-        } catch (error) {
-          // Never log a memory payload, or surface OS error paths to the client.
-          const safe = !error.code && /^[\u3400-\u9fff]/u.test(error.message)
-          return reply({error:safe ? error.message : '无法访问记忆，请检查工作区及文件权限。'},409)
+    scope.effect(() => {
+      const sync = new SyncController()
+      const unregister = scope.connection.fetch.register({
+        path:endpoint, methods:['POST'], requestBody:'buffered',
+        async fetch(request) {
+          if (request.method !== 'POST') return reply({error:'请求方式错误'},405)
+          if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
+            return reply({error:'需要 JSON 请求'},415)
+          if (Number(request.headers.get('content-length')) > maxBytes) return reply({error:'内容太长'},413)
+          let input
+          try {
+            const raw = await request.arrayBuffer()
+            if (raw.byteLength > maxBytes) return reply({error:'内容太长'},413)
+            input = JSON.parse(new TextDecoder().decode(raw))
+          } catch { return reply({error:'无法读取请求'},400) }
+          try {
+            return reply(await manage(scope, config, canWrite, input, request.signal, sync))
+          } catch (error) {
+            // Never log a memory payload, or surface OS error paths to the client.
+            const safe = !error.code && /^[\u3400-\u9fff]/u.test(error.message)
+            return reply({error:safe ? error.message : '无法访问记忆，请检查工作区及文件权限。'},409)
+          }
         }
-      }
-    }), 'openclaw-memory: management')
+      })
+      return () => { sync.close(); unregister() }
+    }, 'openclaw-memory: management')
   })
 }

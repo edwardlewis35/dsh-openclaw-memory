@@ -118,6 +118,10 @@ window.__ModuleLoader__.load({
 
     // Use DSH's authenticated owner connection, never a model tool or a conversation.
     async function request(payload, signal) {
+      if ((payload.token || payload.passphrase) && location.protocol==='http:' &&
+          !['127.0.0.1','localhost','[::1]'].includes(location.hostname)) {
+        throw new Error('请在桌面版、本机回环地址或 HTTPS 页面输入同步凭据。')
+      }
       const send = globalThis.__DSH_TRANSPORT__?.fetch ?? ((url, init) => globalThis.fetch(url, init))
       const endpoint = new URL('api/openclaw-memory/manage',document.baseURI)
       const response = await send(endpoint.href, {method:'POST', headers:{'content-type':'application/json'},
@@ -322,15 +326,186 @@ window.__ModuleLoader__.load({
         !draft && error ? h('div',{role:'alert',style:{color:danger,marginTop:10}},error) : null)
     }
 
+    const syncGrid = {display:'grid',gap:13,minWidth:0}
+    const syncNote = text => h('div',{style:muted},text)
+    const syncField = (title,control) => h('label',{style:{...syncGrid,gap:5,flex:'1 1 170px'}},title,control)
+
+    function SyncPanel({sessionId,useSettings}) {
+      const settings = useSettings(s=>s)
+      const [spaces,setSpaces] = useState(null)
+      const [selected,setSelected] = useState('')
+      const [range,setRange] = useState('global')
+      const [error,setError] = useState('')
+      const [refresh,setRefresh] = useState(0)
+      const [busy,setBusy] = useState(false)
+      useEffect(()=>{
+        const controller = new AbortController()
+        setError('')
+        request({action:'workspaces',sessionId},controller.signal)
+          .then(data=>{if (!controller.signal.aborted) setSpaces(data.spaces)})
+          .catch(e=>{if (!controller.signal.aborted) setError(e.message)})
+        return ()=>controller.abort()
+      },[sessionId,refresh])
+      const current = spaces?.find(w=>w.id===selected) ?? spaces?.find(w=>w.current) ?? spaces?.[0]
+      const workspaceId = current?.id
+      return h('section',{'aria-label':'Gist 同步',style:{...syncGrid,fontSize:14,lineHeight:1.55}},
+        h('div',{style:flex},
+          h('strong',{style:{fontSize:16}},'GitHub Gist 多端同步'),
+          h('span',{style:{flex:1}}),
+          actionButton('刷新状态',()=>{setSpaces(null);setRefresh(n=>n+1)},busy)),
+        syncNote('仅同步所选范围内可编辑的单行记忆。内容在本机加密，保存到 GitHub Secret Gist。'),
+        h('div',{style:flex},
+          syncField('同步范围',h('select',{'aria-label':'同步范围',style:inputStyle,disabled:busy,value:range,
+            onChange:e=>setRange(e.target.value)},
+            h('option',{value:'global'},'全局记忆'),h('option',{value:'workspace'},'工作区记忆'))),
+          range==='workspace' && current ? syncField('工作区',
+            h('select',{'aria-label':'工作区',style:inputStyle,value:workspaceId,disabled:busy,
+              onChange:e=>setSelected(e.target.value)},
+              ...spaces.map(w=>h('option',{key:w.id,value:w.id},w.title==='default-workspace'?'默认工作区':w.title||w.cwd)))) : null),
+        error ? h('div',{role:'alert',style:{color:danger}},error)
+          : !current ? syncNote(spaces?'请先在 Harness 打开一个本地工作区。':'正在读取工作区…')
+          : h(SyncForm,{key:JSON.stringify([sessionId,workspaceId,range,refresh]),range,workspaceId,sessionId,
+              busy,setBusy,readOnly:!settings.writable || settings.value?.readOnly}))
+    }
+
+    // Remount on each scope change. Neither credentials nor a prior binding
+    // can be carried into a different project by a pending request.
+    function SyncForm({workspaceId,sessionId,range,busy,setBusy,readOnly}) {
+      const target = {workspaceId,sessionId,range}
+      const [status,setStatus] = useState(null)
+      const [error,setError] = useState('')
+      const [notice,setNotice] = useState('')
+      const [create,setCreate] = useState(true)
+      const [id,setId] = useState('')
+      const [name,setName] = useState('')
+      const [interval,setIntervalMinutes] = useState(0)
+      const [confirm,setConfirm] = useState(false)
+      const pending = useRef(false)
+      const token = useRef(null), pass = useRef(null)
+      function clearSecrets() {
+        if (pass.current) pass.current.value=''
+        if (token.current) token.current.value=''
+      }
+      useEffect(()=>{
+        const controller = new AbortController()
+        let timer
+        async function load() {
+          try {
+            const result = await request({action:'syncStatus',...target},controller.signal)
+            if (controller.signal.aborted) return
+            setStatus(result)
+            setIntervalMinutes(result.interval)
+            if (result.busy) timer=setTimeout(load,2000)
+          } catch(e) { if (!controller.signal.aborted) setError(e.message) }
+        }
+        load()
+        return ()=>{clearTimeout(timer);controller.abort()}
+      },[])
+      if (!status) return error ? h('div',{role:'alert',style:{color:danger}},error) : syncNote('正在读取同步状态…')
+      const linked = !!status.binding, project = range==='workspace'
+      const locked = busy || status.busy
+      const disabled = locked || readOnly || status.readOnly
+      const last = status.last
+      function choose(mode) {
+        if (mode===create) return
+        clearSecrets()
+        setCreate(mode);setId('');setError('');setNotice('')
+      }
+      async function submit(action) {
+        if (locked || pending.current) return
+        const payload = {action,...target,scope:status.scope,binding:status.binding}
+        setError('');setNotice('')
+        if (action==='syncConnect' || action==='syncRun') {
+          if (disabled) return
+          if (!linked) {
+            if (!create && !/^[0-9a-f]{1,64}$/i.test(id.trim())) return setError('请输入 Gist ID，去掉网址和用户名。')
+            if (project && !/^[\p{L}\p{N}_. -]{1,48}$/u.test(name.trim())) return setError('同步名限 1–48 位文字、数字、空格、下划线、点和短横线。')
+            Object.assign(payload,{create,id:create?'':id.trim(),name:project?name.trim():''})
+          } else payload.interval=interval
+          if (!status.unlocked) {
+            const secret = token.current.value.trim(), phrase = pass.current.value
+            if (!secret || /\s/.test(secret)) return setError('请输入可读写 Gist 的 GitHub 令牌。')
+            if (phrase.trim().length<12 || phrase.length>256) return setError('同步口令需为 12–256 个字符。')
+            Object.assign(payload,{token:secret,passphrase:phrase})
+          }
+        } else if (action==='syncDisconnect') {
+          if (!confirm) return
+          payload.confirm=true
+        }
+        clearSecrets()
+        pending.current=true
+        setBusy(true)
+        try {
+          const result=await request(payload)
+          setStatus(result)
+          setIntervalMinutes(result.interval)
+          setConfirm(false);setId('');setName('')
+          setNotice(({syncConnect:'已连接。点击「立即同步」开始交换记忆。',syncRun:'双向同步完成。',
+            syncLock:'已暂停同步并清除本次凭据。',syncDisconnect:'已断开，本地和远端记忆均已保留。'})[action])
+        } catch(e) { setError(e.message) }
+        finally {pending.current=false;setBusy(false)}
+      }
+      const textInput = (title,attrs) => syncField(title,h('input',{style:inputStyle,'aria-label':title,
+        disabled,spellCheck:false,autoComplete:'off',...attrs}))
+      const secrets = !status.unlocked && !confirm && !readOnly && !status.readOnly
+        ? h('div',{style:{...syncGrid,gap:7}},
+            h('div',{style:flex},
+              textInput('GitHub 令牌',{type:'password',ref:token,autoComplete:'new-password',placeholder:'需 Gists 读写权限'}),
+              textInput('同步口令',{type:'password',ref:pass,autoComplete:'new-password',maxLength:256,
+                placeholder:!linked && create?'自设 12–256 位口令':'输入首台设备的口令'})),
+            syncNote('令牌需有 GitHub Gists 读写权限。凭据仅保存在本次运行的内存中，重启后需重新输入。请妥善保管口令，丢失后无法解密。')) : null
+      const heading = h('div',{style:{...flex,borderTop:line,paddingTop:12}},
+        h('strong',null,linked?'已连接':'连接 Gist'),
+        linked ? h('span',{style:{...muted,color:accent}},status.unlocked?
+          (status.interval?'每 '+status.interval+' 分钟同步':'手动同步'):'已锁定') : null,
+        h('span',{style:{flex:1}}),
+        status.unlocked ? actionButton('锁定',()=>submit('syncLock'),locked || confirm) : null,
+        linked && !confirm ? actionButton('断开连接',()=>{clearSecrets();setConfirm(true);setNotice('');setError('')},locked,
+          {...minor,color:danger}) : null)
+      const details = linked ? h('div',{style:{...syncGrid,gap:6,padding:12,background:tint,borderRadius:9}},
+        h('div',{style:flex},'Gist ID',h('code',{style:{fontSize:13,userSelect:'all',overflowWrap:'anywhere'}},status.id)),
+        project ? h('div',null,'工作区同步名 · '+status.name) : null,
+        syncNote('在其他设备选择「关联已有 Gist」，使用相同 ID、同步口令'+(project?'及工作区同步名。':'。'))) : null
+      const connect = h('div',{style:syncGrid},
+        h('div',{style:flex},...[true,false].map(mode=>actionButton(mode?'新建 Gist':'关联已有 Gist',()=>choose(mode),
+          locked,create===mode?{background:tint,color:accent,fontWeight:600}:{},{key:String(mode),'aria-pressed':mode===create}))),
+        create ? syncNote('首台设备新建加密 Gist。连接时只创建加密验证文件，暂不上传记忆。')
+          : textInput('Gist ID',{value:id,onChange:e=>setId(e.target.value),maxLength:64,placeholder:'从另一台设备复制 Gist ID'}),
+        project ? textInput('工作区同步名',{value:name,onChange:e=>setName(e.target.value),maxLength:48,placeholder:'两端使用相同名称，目录可以不同'}) : null,
+        secrets,
+        actionButton(create?'创建并连接':'关联并连接',()=>submit('syncConnect'),disabled,primary))
+      const run = confirm ? h('div',{style:syncGrid},
+        h('strong',null,'确认断开此范围的 Gist 连接？'),syncNote('将停止自动同步并清除本次凭据，保留本地与远端记忆。'),
+        h('div',{style:{...flex,justifyContent:'flex-end'}},actionButton('取消',()=>setConfirm(false),locked),
+          actionButton('确认断开',()=>submit('syncDisconnect'),locked,{...primary,background:'#b63838'})))
+        : h('div',{style:syncGrid},secrets,
+          h('div',{style:flex},h('label',{style:flex},'同步频率',
+            h('select',{'aria-label':'同步频率',style:plain,disabled,value:interval,onChange:e=>setIntervalMinutes(Number(e.target.value))},
+              ...[0,5,15,60].map(n=>h('option',{key:n,value:n},n?'每 '+n+' 分钟':'仅手动')))),
+            h('span',{style:{flex:1}}),actionButton(status.unlocked?'立即同步':'解锁并同步',()=>submit('syncRun'),disabled,primary)),
+          syncNote('点击同步后应用所选频率。首次合并两端记录，之后的删除也会同步。锁定即可暂停。'),
+          last ? h('div',{style:{borderTop:line,paddingTop:10}},
+            h('strong',null,'上次同步 · '+new Date(last.time).toLocaleString()),
+            syncNote('本地新增 '+last.added+' 条，移除 '+last.removed+' 条。远端上传 '+last.uploaded+' 条，删除 '+last.deleted+' 条。'),
+            last.conflicts ? syncNote('有 '+last.conflicts+' 处并发变更，请在记忆管理中核对。') : null) : null)
+      return h('div',{style:syncGrid},
+        project ? h('div',{style:{...muted,overflowWrap:'anywhere'}},status.cwd) : null,
+        heading,details,
+        readOnly || status.readOnly ? syncNote('当前处于只读或计划模式，连接与同步已禁用。') : null,
+        linked?run:connect,
+        error || status.problem ? h('div',{role:'alert',style:{color:danger}},error || status.problem) : null,
+        h('div',{role:'status','aria-live':'polite',style:{color:accent}},locked?'正在处理…':notice))
+    }
+
     function MemoryPanel(props) {
       const [tab,setTab] = useState('manage')
-      if (props.view==='summary') return '查看并管理记忆，配置自动召回和检索。'
+      if (props.view==='summary') return '管理记忆、自动召回和加密的 Gist 多端同步。'
       return h('div',null,
         h('nav',{'aria-label':'工作区记忆页面',style:{...flex,gap:4,marginBottom:16}},
-          ...[['manage','记忆管理'],['settings','记忆设置']].map(([id,title]) =>
+          ...[['manage','记忆管理'],['settings','记忆设置'],['sync','Gist 同步']].map(([id,title]) =>
             actionButton(title,()=>setTab(id),false,{padding:'7px 14px',fontWeight:550,
               ...(tab===id?primary:{borderColor:'transparent'})},{key:id,'aria-pressed':tab===id}))),
-        tab==='manage' ? h(Manager,props) : h(MemorySettings,props))
+        tab==='manage' ? h(Manager,props) : tab==='sync' ? h(SyncPanel,{...props,key:props.sessionId}) : h(MemorySettings,props))
     }
     return {
       inject:['slots','configForms','sessions'],

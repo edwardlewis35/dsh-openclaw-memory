@@ -4,6 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { installManager, manage } from '../src/manager.js'
+import { SyncController } from '../src/sync.js'
+import { GistClient } from '../src/gist.js'
 
 const active = {workspaceId:'alpha', sessionId:'live'}
 
@@ -180,6 +182,43 @@ test('范围必须明确有效，合并列表跨来源分页，拒绝批量写�
   assert.deepEqual([first.total, first.items.length, second.items.length], [14,12,2])
   assert.equal(new Set([...first.items, ...second.items].map(item=>item.content)).size, 14)
   assert.equal(second.items[0].range,'global')
+})
+
+test('同步管理接口通过加密 Gist 在两个目录收发，不返回凭据，校验绑定、只读及工作目录', async t => {
+  const {ctx, config, canWrite, session, call, list} = await setup(t)
+  const remote = {id:'aabbeeff', public:false, files:{}}
+  let network = 0
+  const fetchImpl = async (url, init) => {
+    network++
+    if (init.body) Object.assign(remote.files, JSON.parse(init.body).files)
+    return Response.json(remote, {status:init.method==='POST'?201:200})
+  }
+  const sync = new SyncController({makeClient:opts => new GistClient({...opts,fetchImpl})})
+  t.after(()=>sync.close())
+  const token = 'fixture-gist-token', passphrase = 'fixture-passphrase-for-testing'
+  const run = (options) => manage(ctx,config,canWrite,{range:'workspace',...options},undefined,sync)
+  const other = {workspaceId:'beta'}
+  const {scope} = await run({...active,action:'syncStatus'})
+  const connect = {action:'syncConnect',name:'示例',create:true,binding:'',token,passphrase}
+  const content = '两端保留日期偏好'
+  await call({...active,scope,action:'create',kind:'user',content})
+  await assert.rejects(run({...active,...connect,scope,range:'all'}))
+  config.readOnly = true
+  await assert.rejects(run({...active,...connect,scope}),/只读/)
+  config.readOnly = false
+  assert.equal(network,0)
+  const status = await run({...active,...connect,scope})
+  assert.equal(Object.keys(remote.files).length,1)
+  const request = {...active,action:'syncRun',scope,binding:status.binding,interval:0}
+  await run(request)
+  const second = await run({...other, ...connect, scope:(await list(other)).scope, create:false, id:status.id})
+  await run({...request,...other,scope:second.scope,binding:second.binding})
+  assert.equal((await list(other)).items[0].content,content)
+  for (const secret of [token,passphrase,content]) assert.ok(!JSON.stringify([status,second,remote]).includes(secret))
+  const count = network
+  session.cwd=join(session.cwd,'changed')
+  await assert.rejects(run(request),/工作目录/)
+  assert.equal(network,count)
 })
 
 test('原生连接只注册 POST 管理接口，JSON 请求通过真实存储往返且响应禁止缓存', async t => {

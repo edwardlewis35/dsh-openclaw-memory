@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "OpenClaw Memory",
-    "description": "Share global notes across workspaces while keeping project notes separate. Browse, edit and recall both in new sessions."
+    "description": "Recall local and global notes in new sessions. Optionally sync selected notebooks across devices using encrypted GitHub Gists."
   }
 }
