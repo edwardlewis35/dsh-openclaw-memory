@@ -1,6 +1,42 @@
 # DeepSeek Harness 工作区记忆
 
-`dsh-openclaw-memory` 1.3.0 是面向 DeepSeek Harness 0.4 的原生 Cordis 插件。用本地 Markdown 保存跨项目共享的偏好和各工作区独立的笔记。插件使用 Harness 提供的界面与配置模块，无需额外部署检索服务。
+`dsh-openclaw-memory` 为 DeepSeek Harness 0.4 提供本地 Markdown 记忆。你可以让所有工作区共享语言偏好，把项目规范和进度留在各自的工作区。新会话自动召回两处的相关笔记，无需部署检索服务。
+
+**[下载 v1.3.0 安装包](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.3.0/dsh-openclaw-memory-1.3.0.tgz)** · [版本说明](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/tag/v1.3.0) · [记忆管理截图](#记忆管理) · [命令示例](#先试一遍)
+
+## 安装教程
+
+适用于 DeepSeek Harness 0.4 系列。以下步骤在 Windows 桌面版随附的 `dsh 0.4.0-rc.2` 环境中验证。
+
+### 通过插件页安装
+
+1. 打开 [v1.3.0 发布页](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/tag/v1.3.0)，在 **Assets** 下下载 **[dsh-openclaw-memory-1.3.0.tgz](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.3.0/dsh-openclaw-memory-1.3.0.tgz)**。保留原文件，无需解压。建议放在固定的本地目录，方便以后重新安装。
+2. 打开 DeepSeek Harness，点击左侧 **插件**，再点击右上角 **添加插件**。在输入框粘贴 `file:` 加安装包的完整路径。例如文件保存在 `C:\DSH` 时，填写下面这一行。使用自己的实际路径，不加引号。
+
+   ```text
+   file:C:\DSH\dsh-openclaw-memory-1.3.0.tgz
+   ```
+
+3. 点击 **安装**，等界面显示 **已安装** 和 **版本 1.3.0**，再点击 **立即启用**。若界面尚未更新，请完全退出并重新打开 Harness。
+4. 进入 **插件 → 已安装 → 工作区记忆 · OpenClaw Memory → 设置**。看到 **记忆管理** 和 **记忆设置** 两个选项卡后，就可以[新增第一条记忆](#记忆管理)了。在标准智能体会话中输入 `/memory` 也能检查记忆目录和读写状态。
+
+**从旧版升级** 时，若插件页提示先卸载第三方插件，可先卸载旧版本，再按上面的步骤安装。笔记独立保存在 `DSH_HOME` 下，卸载插件会保留笔记，旧版的工作区记录也不会自动变成全局记录。
+
+### Windows 离线安装
+
+已经通过插件页安装的用户可以跳过这一步。首次使用请先启动一次桌面版完成初始化，然后完全退出。将下载的 `.tgz` 保存在固定目录，在该目录打开 PowerShell，执行以下命令。命令会校验安装包并调用桌面版自带的 CLI。
+
+```powershell
+$archive = (Resolve-Path -LiteralPath '.\dsh-openclaw-memory-1.3.0.tgz' -ErrorAction Stop).Path
+$expected = '6ed3ea7b4ea785a67717ba238d8f36d0b6f489a2c6a1b81ea2487c370ccf57e5'
+if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) {
+    throw 'SHA-256 mismatch. Download the v1.3.0 package again.'
+}
+$cli = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
+& $cli plugin --profile desktop add "file:$archive" --offline
+```
+
+安装完成后重新打开桌面版。若找不到 `dsh.cmd`，请检查桌面版安装位置并调整 `$cli`。需要从源代码打包时，请参见[源码安装、配置和卸载](#源码安装配置和卸载)。
 
 ## 保存到哪里
 
@@ -13,11 +49,16 @@
 
 ## 记忆管理
 
-在 Harness 左侧选择 **插件 → 已安装 → 工作区记忆 · OpenClaw Memory → 设置**，默认进入 **记忆管理**。首次安装或升级插件代码后，请在方便时完全退出并重新打开应用。
+在 Harness 左侧选择 **插件 → 已安装 → 工作区记忆 · OpenClaw Memory → 设置**，默认进入 **记忆管理**。以下截图使用示例项目和测试笔记。
+
+<img src="docs/screenshots/manager.png" alt="记忆管理页面，展示工作区和全局标签、分类筛选、搜索框及每条记忆的编辑与删除按钮" width="606">
 
 1. 在顶部选择工作区，核对下方显示的目录。管理页优先使用所选工作区的当前本地会话目录，没有对应的活动会话时使用该工作区主目录。点击 **刷新** 可重新读取其他窗口保存的记忆。
 2. 搜索框左侧可选 **全部范围**、**当前工作区** 或 **全局记忆**。全部范围只合并全局与上方所选工作区。每条旁边的标签标出来源。可按 **用户偏好**、**长期记忆** 或 **日记** 筛选，每页 12 条。搜索框匹配正文、触发词、时间和文件名（含日期），不区分英文大小写。用空格分隔多个关键词时，结果需同时包含所有词。
 3. 点击 **新增记忆**，在 **保存到** 中选择 **当前工作区** 或 **全局（所有工作区）**，选择类型、填写正文，点击 **保存记忆**。新增默认保存到当前工作区，单独浏览全局记忆时默认选中全局。
+
+   <img src="docs/screenshots/save-scope.png" alt="新增记忆表单，保存范围选中全局，类型为用户偏好，可填写触发词和重要度" width="606">
+
 4. 点击 **编辑** 可修改单行正文和重要度，偏好与长期记忆还可设置触发词。在原范围编辑旧日记会保留日期和时间。切换保存范围时按钮会变成 **另存到全局** 或 **另存到当前工作区**。另存会保留原件，两个副本以后独立修改。日记副本写入今天的文件。若要取消共享，请核对本地副本后删除全局原件。
 5. 点击 **删除** 后核对范围、正文、文件和行号，再点 **确认删除**。删除全局记录会影响所有工作区，删除无法撤销。编辑或删除时若文件被其他窗口更新，插件会拒绝提交。请先复制要保留的草稿，取消编辑，刷新并核对后再操作。
 
@@ -39,7 +80,7 @@
 
 ## 先试一遍
 
-安装后在方便时完全退出并重新打开 DeepSeek Harness，选择**标准智能体模式**。打开一个工作目录，逐行输入下面的命令。
+打开一个工作目录，选择**标准智能体模式**，逐行输入下面的命令。
 
 ```text
 /memory
@@ -114,16 +155,21 @@ memory/
 - 拦截一些常见凭据格式，读取时遮盖已识别的敏感行。规则可能漏报或误报，勿存密钥或密码。历史内容被标为参考资料。请只放入自己信任的笔记，尤其是从其他应用导入时。
 - 写入先加工作区锁，使用同目录临时文件替换，拒绝路径穿越、联接及硬链接。若异常退出后持续提示写入忙，请先确认所有写入进程已退出，再检查该记忆目录下的 `.write.lock`。
 
-## 安装、配置和卸载
+## 源码安装、配置和卸载
 
-在 Windows 上已用随 DeepSeek Harness Desktop 提供的 `dsh 0.4.0-rc.2` 验证。已安装时不需要重复运行。手动安装前建议先退出桌面端。源码目录中的脚本使用桌面自带运行时，备份插件清单和锁文件，优先使用上级目录的同版本 tgz，缺少时由本地源码打包。脚本不会重启应用。
+如需从源码安装，请下载并解压 [v1.3.0 源码](https://github.com/edwardlewis35/dsh-openclaw-memory/archive/refs/tags/v1.3.0.zip)，在包含 `install.ps1` 的目录打开 PowerShell 7。完全退出桌面端后，选择下方对应的命令。脚本使用桌面自带运行时，备份插件清单和锁文件，优先使用上级目录的同版本 tgz，缺少时由本地源码打包。脚本不会重启应用。
 
 ```powershell
+# 安装或更新
 pwsh -File .\install.ps1
+```
+
+```powershell
+# 卸载
 pwsh -File .\install.ps1 -Uninstall
 ```
 
-上面两行为独立操作，分别用于安装和卸载。安装包副本保存在 DSH_HOME 下的 `plugin-sources`，配置备份位于 `plugin-backups/dsh-openclaw-memory/`。卸载保留记忆文件。若要只在其他配置安装，使用对应环境的命令，例如 `dsh plugin --profile web add "file:/absolute/path/dsh-openclaw-memory-1.3.0.tgz"`。
+使用安装脚本时，安装包副本保存在 DSH_HOME 下的 `plugin-sources`，配置备份位于 `plugin-backups/dsh-openclaw-memory/`。卸载保留记忆文件。若要只在其他配置安装，使用对应环境的命令，例如 `dsh plugin --profile web add "file:/absolute/path/dsh-openclaw-memory-1.3.0.tgz"`。
 
 推荐使用图形设置。若需要直接编辑文件，可将以下条目合并进对应 profile 的 `cordis.patch.yml` 顶层数组。已有相同 id 时只更新对应字段，保留其他内容。若文件仅为 `[]`，可用下面的数组替代。刷新配置或重启后生效。
 
