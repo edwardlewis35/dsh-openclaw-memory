@@ -1,6 +1,20 @@
 # DeepSeek Harness 工作区记忆
 
-`dsh-openclaw-memory` 1.0.0 是面向 DeepSeek Harness 0.4 的原生 Cordis 插件。用本地 Markdown 延续同一工作目录的工作。无运行时第三方依赖，不单独请求模型、向量 API 或外部数据库。
+`dsh-openclaw-memory` 1.1.0 是面向 DeepSeek Harness 0.4 的原生 Cordis 插件。用本地 Markdown 延续同一工作目录的工作。插件使用 Harness 提供的界面与配置模块，无需额外部署检索服务。
+
+## 图形设置
+
+在 Harness 左侧选择 **插件 → 已安装 → 工作区记忆 · OpenClaw Memory → 设置**。编辑后点击 **保存设置**。保存成功后，下次调用工具或处理消息时读取新值，无需再重启。**恢复默认** 会填回默认值，确认后再点 **保存设置**。首次安装或升级插件代码后，如果列表尚未更新，请在方便时完全退出并重新打开应用。
+
+| 设置项 | 默认值 | 影响 |
+| --- | --- | --- |
+| 自动召回 | 开启 | 新会话自动带入长期记录和近两天的笔记。关闭后仍可主动搜索。 |
+| 压缩前提醒 | 开启 | 接近上下文压缩时提醒模型保存要点。 |
+| 只读模式 | 关闭 | 开启后禁止通过命令和模型工具写入、修订和删除。 |
+| 召回字数上限 | 3600 字符 | 允许 512 至 12000 的整数。 |
+| 日记权重半衰期 | 30 天 | 仅影响日记的检索排序。填 0 关闭衰减，保留原文。 |
+
+这些设置适用于当前 Harness 配置下的所有工作区，笔记依旧按工作目录分开。正在进行的会话已经接收的内容不会因关闭召回而从历史中消失。
 
 ## 先试一遍
 
@@ -81,9 +95,9 @@ pwsh -File .\install.ps1
 pwsh -File .\install.ps1 -Uninstall
 ```
 
-上面两行为独立操作，分别用于安装和卸载。安装包副本保存在 DSH_HOME 下的 `plugin-sources`，配置备份位于 `plugin-backups/dsh-openclaw-memory/`。卸载保留记忆文件。若要只在其他配置安装，使用对应环境的命令，例如 `dsh plugin --profile web add "file:/absolute/path/dsh-openclaw-memory-1.0.0.tgz"`。
+上面两行为独立操作，分别用于安装和卸载。安装包副本保存在 DSH_HOME 下的 `plugin-sources`，配置备份位于 `plugin-backups/dsh-openclaw-memory/`。卸载保留记忆文件。若要只在其他配置安装，使用对应环境的命令，例如 `dsh plugin --profile web add "file:/absolute/path/dsh-openclaw-memory-1.1.0.tgz"`。
 
-默认不需编辑配置。需要调整时，将以下条目合并进对应 profile 的 `cordis.patch.yml` 顶层数组。不要覆盖已有内容。若文件仅为 `[]`，可用下面的数组替代。刷新配置或重启后生效。
+推荐使用图形设置。若需要直接编辑文件，可将以下条目合并进对应 profile 的 `cordis.patch.yml` 顶层数组。已有相同 id 时只更新对应字段，保留其他内容。若文件仅为 `[]`，可用下面的数组替代。刷新配置或重启后生效。
 
 ```yaml
 - id: openclaw-memory
@@ -95,7 +109,7 @@ pwsh -File .\install.ps1 -Uninstall
     readOnly: false
 ```
 
-`autoRecall` 控制自动带入摘录，`flushReminder` 控制压缩提醒，`contextChars` 为自动召回正文预算（512–12000），`halfLifeDays` 为日记排序半衰期（0 关闭衰减），`readOnly` 为 true 时隐藏写入及删除工具，并禁止命令写入。关闭自动召回时，模型仍可使用检索工具。若要完全停用，在插件页停用或卸载插件。
+若要完全停用，在插件页停用或卸载插件。
 
 ## 验证与开发
 

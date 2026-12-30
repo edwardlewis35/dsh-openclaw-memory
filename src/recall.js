@@ -48,7 +48,7 @@ async function recall(store, query, state, config) {
   }))
   const size = Math.floor(config.contextChars * (hits.length ? 0.67 : 1) / Math.max(1, current.length))
   const base = current.map(doc => recentExcerpt(doc, size)).filter(Boolean).join('\n')
-  const fingerprint = digest(store.root, current.map(d => d.path + '\0' + d.text).join('\0'))
+  const fingerprint = digest(store.root, config.contextChars + '\0' + current.map(d => d.path + '\0' + d.text).join('\0'))
   const changed = state.fingerprint !== fingerprint
   const extra = new Map()
   for (const hit of hits) {
@@ -102,11 +102,16 @@ export function installRecall(ctx, config, sessionStore, canWrite) {
   ctx.on('agent/pre-step', async ({agent, signal, messages, step}, next) => {
     const decision = await next()
     if (decision.kind === 'reject' || signal.aborted || (step === 1 && !messages.length)) return decision
+    if (!config.autoRecall && !config.flushReminder) {
+      sessions.delete(agent.session)
+      return decision
+    }
     try {
       const store = sessionStore(agent)
       if (!store || !ctx.tools.get('memory_search', agent)) return decision
       const session = agent.session
       const state = stateOf(session)
+      if (!config.autoRecall) state.fingerprint = undefined
       const query = userText(messages)
       const parts = []
       if (config.autoRecall && (query || (!state.fingerprint && !state.initialized))) {

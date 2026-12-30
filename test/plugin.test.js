@@ -119,6 +119,32 @@ test('可关闭召回、预警和写工具，错误参数不会写入', async t 
   assert.throws(() => apply({}, {contextChars:1}))
 })
 
+test('图形配置的五个动态字段在同一会话中生效，可恢复写入和召回', async t => {
+  const current = {autoRecall:false, flushReminder:false, readOnly:true, contextChars:512, halfLifeDays:0}
+  const refs = Object.fromEntries(Object.keys(current).map(key => [key, {get:() => current[key]}]))
+  const h = await setup(t, refs)
+  await assert.rejects(h.call('write', {content:'禁止写入'}), /只读/)
+  current.readOnly = false
+  await h.call('write', {target:'user',content:'长偏好' + '春'.repeat(600)})
+  assert.equal(await h.step('你好'), '')
+  current.autoRecall = true
+  const compact = await h.step('你好')
+  assert.match(compact, /长偏好/)
+  current.contextChars = 3600
+  assert.ok((await h.step('你好')).length > compact.length)
+  await new MemoryStore(h.cwd, h.home, new Date(2020,0,1)).write({content:'归档资料'})
+  const score = async () => (await h.call('search',{query:'归档资料'})).results[0].score
+  const full = await score()
+  current.halfLifeDays = 30
+  assert.ok((await score()) < full)
+  h.event('compaction/end')
+  current.flushReminder = true
+  assert.match(await h.step(), /即将压缩/)
+  current.readOnly = true
+  assert.equal((await h.cmd('long 禁止写入')).kind, 'error')
+  assert.ok((await h.call('status',{})).readOnly)
+})
+
 test('压缩阈值提醒一次，成功压缩时重新装载，跳过预警时补提醒', async t => {
   const h = await setup(t)
   await h.call('write',{content:'跨压缩记录'})

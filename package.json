@@ -1,16 +1,23 @@
 {
   "name": "dsh-openclaw-memory",
-  "version": "1.0.0",
+  "version": "1.1.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/edwardlewis35/dsh-openclaw-memory.git"
+  },
   "description": "分工作区的 Markdown 长期记忆、用户偏好、每日笔记及中英文检索，支持会话自动召回。",
   "type": "module",
-  "main": "./src/index.js",
+  "main": "./src/plugin.js",
   "exports": {
-    ".": "./src/index.js",
+    ".": "./src/plugin.js",
+    "./client": "./src/client.js",
+    "./locale/*.json": "./locale/*.json",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
   "files": [
     "src",
+    "locale/*.json",
     "cordis.patch.yml",
     "README.md",
     "icon.svg"
@@ -21,6 +28,15 @@
     "dsh": ">=0.4.0-rc.2 <0.5.0-0"
   },
   "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    },
     "bundle": {
       "patch": "./cordis.patch.yml"
     }

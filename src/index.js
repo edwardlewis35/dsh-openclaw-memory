@@ -64,8 +64,17 @@ const tools = {
   }
 }
 
-function settings(input) {
-  const options = {autoRecall:true, flushReminder:true, readOnly:false, contextChars:3600, halfLifeDays:30, ...input}
+function settings(input = {}) {
+  const defaults = {autoRecall:true, flushReminder:true, readOnly:false, contextChars:3600, halfLifeDays:30}
+  const options = {}
+  // Read live Cordis values on each request, including changes made in another client.
+  for (const [key, fallback] of Object.entries(defaults)) {
+    const inputValue = input[key]
+    Object.defineProperty(options, key, {
+      enumerable:true,
+      get:() => typeof inputValue?.get === 'function' ? inputValue.get() : inputValue ?? fallback
+    })
+  }
   for (const key of ['autoRecall', 'flushReminder', 'readOnly']) {
     if (typeof options[key] !== 'boolean') throw new Error(key + ' 只能是布尔值')
   }
@@ -102,7 +111,7 @@ export function apply(ctx, input) {
   }
 
   for (const [id, tool] of Object.entries(tools)) {
-    if (tool.mutation && config.readOnly) continue
+    if (tool.mutation && config.readOnly && typeof input?.readOnly?.get !== 'function') continue
     ctx.tools.register({
       name:id, host:'independent', description:tool.description,
       ...(id === 'memory_search' ? {guidance:{order:'TOOL_SESSION_QUERY', text:guidance}} : {}),
@@ -170,5 +179,5 @@ export function apply(ctx, input) {
       }
     }
   })
-  if (config.autoRecall || config.flushReminder) installRecall(ctx, config, sessionStore, canWrite)
+  installRecall(ctx, config, sessionStore, canWrite)
 }
