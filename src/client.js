@@ -195,6 +195,7 @@ window.__ModuleLoader__.load({
           h('span',null,'已安装 · '+(info.installed?'v'+info.installed:'未知'))) : null,
         release ? h('div',{style:flex},
           h('strong',{style:{color:accent}},'最新版本 · v'+release.version),
+          release.source==='page' ? h('span',{style:muted},'已通过公开发布页核对') : null,
           h('a',{href:release.url,target:'_blank',rel:'noopener noreferrer',style:{fontSize:13,color:accent,textDecoration:'underline'}},'发布说明'),
           h('span',{style:{flex:1}}),
           available && !confirm ? actionButton('更新至 v'+release.version,()=>setConfirm(true),busy||blocked,primary) : null) : null,

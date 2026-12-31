@@ -37,6 +37,8 @@ v1.5.0 支持[在 Harness 内直接更新插件](#在-harness-内直接更新插
 
 在线更新需要访问 GitHub，无需输入 GitHub 令牌。更新检查不携带记忆内容或 Gist 凭据。安装包副本位于对应 profile 的 `plugin-sources`，已安装版本仍引用的文件请勿删除。若无法联网或宿主不提供插件管理服务，可使用下方的本地安装方式。
 
+从 v1.5.1 开始，遇到 GitHub 匿名 API 请求限流时，插件会尝试从同一仓库的公开发布页核对最新正式版本、同名 `.sha256` 校验文件和安装包大小。若页面或校验文件不可用，安装会停止。v1.5.0 用户遇到「访问 GitHub 受限」提示时，可等待配额恢复后重试，或下载本地安装包升级。
+
 ### Windows 离线安装
 
 已经通过插件页安装的用户可以跳过这一步。首次使用请先启动一次桌面版完成初始化，然后完全退出。将安装包和 [SHA-256 校验文件](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.5.0/dsh-openclaw-memory-1.5.0.tgz.sha256) 保存在同一固定目录，在该目录打开 PowerShell，执行以下命令。命令会校验安装包并调用桌面版自带的 CLI。

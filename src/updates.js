@@ -81,9 +81,14 @@ export class Updates {
       if (!result || !['applied','restart-required'].includes(result.application) ||
           result.bundle !== name || result.version !== version)
         throw new Error('Harness 未确认更新成功，请刷新插件列表并检查安装日志。')
-      const after = await status()
-      if (after.installed !== version) throw new Error('未能核实安装版本，请刷新插件列表。')
-      return {...after, release, available:false, restartRequired:result.application === 'restart-required'}
+      // HMR may already have retired our own context. The host service
+      // outlives it, so verify the installed bundle without reading old hooks.
+      const after = await manager.listBundles({names:[name]})
+      if (!after.some(b => b.name === name && b.installed && b.version === version))
+        throw new Error('未能核实安装版本，请刷新插件列表。')
+      const restartRequired = result.application === 'restart-required'
+      return {...state, current:restartRequired ? current : version, installed:version,
+        release, available:false, restartRequired}
     } finally { this.#busy = false }
   }
 }

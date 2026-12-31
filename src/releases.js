@@ -11,10 +11,12 @@ const positive = n => Number.isSafeInteger(n) && n > 0
 class ReleaseError extends Error {}
 function invalid() { throw new ReleaseError('未找到可验证的正式版安装包，请检查 GitHub 发布信息和 SHA-256 摘要。') }
 
-function checked({version, url, name, size, digest, assetId, publishedAt}) {
+function checked({version, url, name, size, digest, assetId, publishedAt, source}) {
   if (typeof version !== 'string' || !versionPattern.test(version) || url !== web + '/tag/v' + version ||
-      name !== 'dsh-openclaw-memory-' + version + '.tgz' || !positive(assetId) || !positive(size) ||
-      size > maxSize || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest) ||
+      name !== 'dsh-openclaw-memory-' + version + '.tgz' || !positive(size) ||
+      size > maxSize || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) invalid()
+  if (source === 'page') return Object.freeze({version, url, name, digest, size, source})
+  if (!positive(assetId) ||
       typeof publishedAt !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(publishedAt)) invalid()
   const date = new Date(publishedAt)
   if (!Number.isFinite(date.getTime()) ||
@@ -79,12 +81,46 @@ async function read(response, limit, signal) {
 }
 
 export function createReleases({fetchImpl = globalThis.fetch, timeoutMs = 15000} = {}) {
-  async function request(url, binary, signal) {
+  async function request(url, binary, signal, method = 'GET') {
     signal.throwIfAborted()
     return fetchImpl(url, {
-      method:'GET', redirect:'manual', credentials:'omit', cache:'no-store', referrerPolicy:'no-referrer', signal,
-      headers:{Accept:binary ? 'application/octet-stream' : 'application/vnd.github+json', 'User-Agent':'dsh-openclaw-memory'}
+      method, redirect:'manual', credentials:'omit', cache:'no-store', referrerPolicy:'no-referrer', signal,
+      headers:{Accept:binary ? 'application/octet-stream' : url.startsWith(api) ? 'application/vnd.github+json' : 'text/html',
+        'User-Agent':'dsh-openclaw-memory'}
     })
+  }
+
+  const limited = response => response.status === 429 ||
+    (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0')
+  const assetUrl = ({version, name}) => web + '/download/v' + version + '/' + name
+  async function follow(response, signal, method = 'GET') {
+    if (response.status !== 302 || response.redirected) return response
+    discard(response)
+    return request(releaseCdn(response.headers.get('location')), true, signal, method)
+  }
+
+  // Shared networks can exhaust the anonymous API quota. GitHub's public
+  // latest link and the repository's published checksum also work without a
+  // token. Do not downgrade validation on invalid API metadata or a mismatch.
+  async function fromPage(signal) {
+    const page = await request(web + '/latest', false, signal)
+    discard(page)
+    const url = page.headers.get('location')
+    const prefix = web + '/tag/v'
+    if (page.status !== 302 || page.redirected || !url?.startsWith(prefix)) invalid()
+    const version = url.slice(prefix.length)
+    if (!versionPattern.test(version)) invalid()
+    const name = 'dsh-openclaw-memory-' + version + '.tgz'
+    const path = assetUrl({version, name})
+    const sum = await follow(await request(path + '.sha256', true, signal), signal)
+    const line = (await read(sum, 512, signal)).toString('utf8').trimEnd()
+    const digest = line.slice(0,64)
+    if (!/^[a-f0-9]{64}$/.test(digest) || line !== digest + '  ' + name) invalid()
+    const head = await follow(await request(path, true, signal, 'HEAD'), signal, 'HEAD')
+    discard(head)
+    if (head.status !== 200 || head.redirected) invalid()
+    const size = Number(head.headers.get('content-length'))
+    return checked({version, url, name, size, digest, source:'page'})
   }
 
   async function bounded(signal, operation) {
@@ -107,19 +143,24 @@ export function createReleases({fetchImpl = globalThis.fetch, timeoutMs = 15000}
     latest(signal) {
       return bounded(signal, async combined => {
         const response = await request(api + '/latest', false, combined)
+        if (limited(response)) {
+          discard(response)
+          return fromPage(combined)
+        }
         const bytes = await read(response, maxMetadata, combined)
         return parseRelease(JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(bytes)))
       })
     },
     download(release, signal) {
       return bounded(signal, async combined => {
-        const {assetId, size, digest} = checked(release)
-        let response = await request(api + '/assets/' + assetId, true, combined)
-        if (response.status === 302 && !response.redirected) {
+        const item = checked(release)
+        const {assetId, size, digest} = item
+        let response = await request(assetId ? api + '/assets/' + assetId : assetUrl(item), true, combined)
+        if (assetId && limited(response)) {
           discard(response)
-          response = await request(releaseCdn(response.headers.get('location')), true, combined)
+          response = await request(assetUrl(item), true, combined)
         }
-        const bytes = await read(response, size, combined)
+        const bytes = await read(await follow(response, combined), size, combined)
         if (bytes.length !== size || createHash('sha256').update(bytes).digest('hex') !== digest)
           throw new ReleaseError('安装包大小或 SHA-256 校验失败，已停止更新。')
         return bytes

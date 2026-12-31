@@ -82,6 +82,20 @@ test('拒绝降级、只读环境和取消，下载后重新检查权限及实�
   assert.ok(!calls.includes('install'))
 })
 
+test('宿主热重载后不再访问旧插件的会话和权限服务', async t => {
+  const {ctx,run,manager,install} = await setup(t)
+  const apply = manager.installBundle
+  manager.installBundle = async (...args) => {
+    const result = await apply(...args)
+    ctx.sandboxPolicy.resolve = () => {throw new Error('disposed')}
+    return {...result,application:'applied'}
+  }
+  const result = await run(install)
+  assert.equal(result.current,install.version)
+  assert.equal(result.installed,install.version)
+  assert.equal(result.restartRequired,false)
+})
+
 test('并发更新被阻止，宿主安装错误不返回日志或凭证，可重试',async t => {
   const {run,manager,releases,install} = await setup(t)
   const pause = Promise.withResolvers(), started = Promise.withResolvers()

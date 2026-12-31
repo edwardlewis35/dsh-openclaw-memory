@@ -97,6 +97,42 @@ test('拒绝错误摘要、截断、报头或流式超限，不泄漏网络错�
   await assert.rejects(fixture(new Response(secret)).client.latest(), err => !err.message.includes(secret))
 })
 
+const quota = () => new Response(null,{status:403,headers:{'x-ratelimit-remaining':'0'}})
+const checksum = () => new Response(digest+'  '+release.name+'\r\n')
+const head = () => new Response(null,{headers:{'content-length':String(bytes.length)}})
+
+test('匿名 API 配额耗尽后，从固定仓库最新发布页核验正式标签、校验文件和包大小', async () => {
+  const {client,calls} = fixture(quota(),redirect(release.url),redirect(cdn),checksum(),redirect(cdn),head(),
+    redirect(cdn),new Response(bytes))
+  const item = await client.latest()
+  assert.deepEqual(item,{version:release.version,name:release.name,url:release.url,digest,size:bytes.length,source:'page'})
+  assert.deepEqual(await client.download(item),bytes)
+  assert.deepEqual(calls.map(c=>c.url),[api+'/latest',web+'/latest',asset.browser_download_url+'.sha256',
+    cdn,asset.browser_download_url,cdn,asset.browser_download_url,cdn])
+  assert.deepEqual(calls.map(c=>c.init.method),['GET','GET','GET','GET','HEAD','HEAD','GET','GET'])
+})
+
+test('网页备用路径拒绝跨仓库、预发布、篡改校验文件、超限或摘要不符',async () => {
+  for (const url of ['https://untrusted.invalid','https://github.com/other/repo/releases/tag/v1.20.3',
+      release.url+'-beta',release.url+'?download=1',release.url+'/../other'])
+    await assert.rejects(fixture(quota(),redirect(url)).client.latest(),/正式版/)
+  for (const invalid of [digest+'  another.tgz',digest+'  '+release.name+'\nextra','invalid  '+release.name])
+    await assert.rejects(fixture(quota(),redirect(release.url),new Response(invalid)).client.latest(),/正式版/)
+  await assert.rejects(fixture(quota(),redirect(release.url),checksum(),
+    new Response(null,{headers:{'content-length':'9999999'}})).client.latest(),/正式版/)
+  const {client} = fixture(quota(),redirect(release.url),checksum(),head(),new Response(Buffer.alloc(bytes.length)))
+  await assert.rejects(client.download(await client.latest()),/校验失败/)
+})
+
+test('下载期间配额耗尽仍使用 API 提供的摘要校验，普通权限错误不降级',async () => {
+  const {client,calls} = fixture(quota(),new Response(bytes))
+  assert.deepEqual(await client.download(release),bytes)
+  assert.deepEqual(calls.map(c=>c.url),[asset.url,asset.browser_download_url])
+  const denied = fixture(new Response(null,{status:403}))
+  await assert.rejects(denied.client.latest(),/访问 GitHub 受限/)
+  assert.equal(denied.calls.length,1)
+})
+
 test('更新检查与下载均支持超时和主动取消', async () => {
   let count = 0
   const client = createReleases({timeoutMs:15,fetchImpl:async (_, {signal}) => {
