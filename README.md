@@ -2,9 +2,9 @@
 
 `dsh-openclaw-memory` 为 DeepSeek Harness 0.4 提供本地 Markdown 记忆。你可以让所有工作区共享语言偏好，把项目规范和进度留在各自的工作区。新会话自动召回两处的相关笔记，无需部署检索服务。
 
-**[下载 v1.4.0 安装包](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.4.0/dsh-openclaw-memory-1.4.0.tgz)** · [版本说明](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/tag/v1.4.0) · [Gist 多端同步](#gist-多端同步) · [记忆管理截图](#记忆管理) · [命令示例](#先试一遍)
+**[下载 v1.5.0 安装包](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.5.0/dsh-openclaw-memory-1.5.0.tgz)** · [版本说明](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/tag/v1.5.0) · [梦境整理](#梦境整理) · [向量检索](#向量检索) · [Gist 多端同步](#gist-多端同步) · [记忆管理截图](#记忆管理)
 
-v1.4.0 新增可选的加密双向同步。默认只在本机存储，升级后无需迁移，未连接时插件不会向 GitHub 发送记忆。
+v1.5.0 新增 **梦境整理** 和 **向量检索**。你可以从工作区日记中挑选值得跨项目保留的内容，也可以指定 Embedding 模型做语义搜索。自动整理和向量检索都按工作区设置，默认关闭。升级保留原有 Markdown 记忆和 Gist 绑定。
 
 ## 安装教程
 
@@ -12,27 +12,27 @@ v1.4.0 新增可选的加密双向同步。默认只在本机存储，升级后�
 
 ### 通过插件页安装
 
-1. 打开 [v1.4.0 发布页](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/tag/v1.4.0)，在 **Assets** 下下载 **[dsh-openclaw-memory-1.4.0.tgz](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.4.0/dsh-openclaw-memory-1.4.0.tgz)**。保留原文件，无需解压。建议放在固定的本地目录，方便以后重新安装。
+1. 打开 [v1.5.0 发布页](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/tag/v1.5.0)，在 **Assets** 下下载 **[dsh-openclaw-memory-1.5.0.tgz](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.5.0/dsh-openclaw-memory-1.5.0.tgz)**。保留原文件，无需解压。建议放在固定的本地目录，方便以后重新安装。
 2. 打开 DeepSeek Harness，点击左侧 **插件**，再点击右上角 **添加插件**。在输入框粘贴 `file:` 加安装包的完整路径。例如文件保存在 `C:\DSH` 时，填写下面这一行。使用自己的实际路径，不加引号。
 
    ```text
-   file:C:\DSH\dsh-openclaw-memory-1.4.0.tgz
+   file:C:\DSH\dsh-openclaw-memory-1.5.0.tgz
    ```
 
-3. 点击 **安装**，等界面显示 **已安装** 和 **版本 1.4.0**，再点击 **立即启用**。若界面尚未更新，请完全退出并重新打开 Harness。
-4. 进入 **插件 → 已安装 → 工作区记忆 · OpenClaw Memory → 设置**。会看到 **记忆管理**、**记忆设置** 和 **Gist 同步**。可以先[新增第一条记忆](#记忆管理)，也可以在标准智能体会话中输入 `/memory` 检查记忆目录和读写状态。
+3. 点击 **安装**，等界面显示 **已安装** 和 **版本 1.5.0**，再点击 **立即启用**。若界面尚未更新，请完全退出并重新打开 Harness。
+4. 进入 **插件 → 已安装 → 工作区记忆 · OpenClaw Memory → 设置**。会看到 **记忆管理**、**记忆设置**、**梦境整理**、**向量检索** 和 **Gist 同步**。可以先[新增第一条记忆](#记忆管理)，也可以在标准智能体会话中输入 `/memory` 检查记忆目录和读写状态。
 
 **从旧版升级** 时，若插件页提示先卸载第三方插件，可先卸载旧版本，再按上面的步骤安装。笔记独立保存在 `DSH_HOME` 下，卸载插件会保留笔记，旧版的工作区记录也不会自动变成全局记录。
 
 ### Windows 离线安装
 
-已经通过插件页安装的用户可以跳过这一步。首次使用请先启动一次桌面版完成初始化，然后完全退出。将安装包和 [SHA-256 校验文件](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.4.0/dsh-openclaw-memory-1.4.0.tgz.sha256) 保存在同一固定目录，在该目录打开 PowerShell，执行以下命令。命令会校验安装包并调用桌面版自带的 CLI。
+已经通过插件页安装的用户可以跳过这一步。首次使用请先启动一次桌面版完成初始化，然后完全退出。将安装包和 [SHA-256 校验文件](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.5.0/dsh-openclaw-memory-1.5.0.tgz.sha256) 保存在同一固定目录，在该目录打开 PowerShell，执行以下命令。命令会校验安装包并调用桌面版自带的 CLI。
 
 ```powershell
-$archive = (Resolve-Path -LiteralPath '.\dsh-openclaw-memory-1.4.0.tgz' -ErrorAction Stop).Path
+$archive = (Resolve-Path -LiteralPath '.\dsh-openclaw-memory-1.5.0.tgz' -ErrorAction Stop).Path
 $expected = ((Get-Content -LiteralPath "$archive.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) {
-    throw 'SHA-256 mismatch. Download the v1.4.0 package again.'
+    throw 'SHA-256 mismatch. Download the v1.5.0 package again.'
 }
 $cli = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
 & $cli plugin --profile desktop add "file:$archive" --offline
@@ -48,6 +48,47 @@ $cli = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\resources\runtime\
 | 全局（所有工作区） | 共用同一个 `DSH_HOME` 的所有本地工作区 | 通用语言偏好、日期格式、跨项目约定 |
 
 两个范围均支持用户偏好、长期记忆和日记。旧版本的记录继续保留在原工作区，升级不会自动共享。全局内容也可能随其他工作区的请求发送给当前模型，请勿放入项目机密。要在不同设备上共享，请分别连接需要同步的范围。
+
+## 梦境整理
+
+从当前工作区的 `memory/YYYY-MM-DD.md` 中筛选值得长期保留的条目，写入所有工作区共享的 `global/MEMORY.md`。原日记保留。借鉴 [OpenClaw Dreaming](https://docs.openclaw.ai/zh-CN/concepts/dreaming) 的候选筛选、复核和长期保存思路。此处使用本地规则和去重，不调用生成模型改写内容，也不读取聊天记录。
+
+### 手动整理一条日记
+
+1. 在会话里输入 `/memory daily [全局] 技术文档首次出现缩写时附上中文全称`。这一步只写入当天的工作区日记。
+2. 在 **设置 → 梦境整理** 核对工作区和目录，点击 **预览候选**。每条候选会显示入选原因和日期。保持 **周期自动整理** 关闭即可只手动整理。
+3. 勾选要共享的条目，点击 **写入全局记忆**。插件重新读取日记，核对内容，去掉日记时间和开头的标记，保留正文和最高重要度。在 **记忆管理 → 全局记忆 → 长期记忆** 中可搜索、编辑和删除这些记录。
+
+<img src="docs/screenshots/dream.png" alt="梦境整理示例，已设置每 12 小时整理一次，候选列表显示标记为全局、跨日重复和高重要度" width="606">
+
+### 自动整理
+
+勾选 **周期自动整理**，调整参数后点击 **保存梦境设置**。启用后，到期时所有符合条件的候选都可能写入全局，包括你在手动预览时未勾选的条目。**已连接全局 Gist 时，新写入的全局记录也会参与同步。** 在包含项目机密的工作区，建议只手动筛选。
+
+| 设置 | 默认值 | 作用 |
+| --- | --- | --- |
+| 整理周期 | 24 小时 | 1–720 小时。首次开启、改变周期或手动写入后重新计时 |
+| 回看日记 | 14 天 | 含今天的最近 1–90 个自然日，按本机日期计算 |
+| 最少重复天数 | 2 天 | 2–30 天。同一天的重复只计一次，比较正文时统一字符宽度、大小写和连续空白 |
+| 最低重要度 | 8 分 | 1–10 分。可以在记忆管理页为日记设置重要度 |
+
+跨日重复达标、重要度达标、以 `[全局]`、`【全局】` 或 `[global]` 开头，满足任一项即可进入筛选。仅处理可编辑的独立列表行，跳过已识别的凭据、私密标记、临时进度、路径和联系方式等。过滤有局限，不能保证识别所有隐私。单次最多读取 2 MiB 日记、写入 50 条。已有的全局偏好和长期记忆会参与去重。
+
+桌面版或 Web 版的插件运行时会检查注册的工作区主目录及已加载本地会话的子目录，启动约 5 秒后首次检查，之后约每分钟一次。无需一直打开设置页。退出期间不运行，恢复后会补做一次到期整理。只读和计划模式会阻止写入。工作区的 `.dream.json` 保存周期、时间和已处理内容的指纹，不保存日记正文，不通过 Gist 同步。删除或编辑全局记忆后，本机已处理过相同正文的工作区会跳过它。其他设备或尚未处理过该日记的工作区仍可能重新提取，彻底移除时也请处理原日记。
+
+## 向量检索
+
+在 **设置 → 向量检索** 选择工作区。选择支持 OpenAI 兼容 `POST /embeddings` 的服务和一个向量模型。插件不附带模型，也不会自动下载模型。
+
+1. 填写服务基址和 **Embedding 模型**。例如本机已安装 [Ollama](https://docs.ollama.com/api/openai-compatibility) 时，可先执行 [`ollama pull nomic-embed-text`](https://ollama.com/library/nomic-embed-text)，确保服务正在运行，填 `http://127.0.0.1:11434/v1` 和 `nomic-embed-text`。使用其他提供商时，填写其兼容基址、实际模型名和需要的 API 密钥。插件会追加 `/embeddings`。仅接受 HTTPS 或本机回环 HTTP 地址。
+2. 点 **测试连接**。测试只发送固定示例文字，成功后显示向量维度，不修改当前配置。勾选 **启用向量检索**，根据需要调整向量权重（默认 60%，可调 10%–90%），点击 **保存向量设置**。
+3. 用 `/memory long 固定骑车到公司` 保存示例，再试 `/memory search 通勤方式`。即使没有相同关键词，语义接近的记录也有机会命中。效果取决于模型对所用语言的支持。记忆管理页的筛选仍在本地完成。
+
+<img src="docs/screenshots/embedding.png" alt="向量检索配置，包含服务基址、模型、密钥、权重和是否发送全局记忆" width="606">
+
+- 启用后，`memory_search`、`/memory search` 和自动召回的历史问题会把查询、符合条件的当前工作区记忆片段发送给所选服务。历史召回只取最新用户消息，超过 2,000 字符时只在本地搜索。**允许发送全局记忆** 默认关闭，全局条目仍参加关键词检索。请只使用可信服务，留意流量、计费和数据留存政策。
+- 每次检索优先选取关键词命中项，然后补充不同类别的记录，最多 64 条、合计 12,000 字符。自动召回分别检索工作区和全局。超出预算、复杂格式的记录保留关键词检索。请求超时（4 秒）、网络异常或向量响应无效时回退到本地关键词搜索。缓存仅在内存中，最多 512 个向量。
+- 工作区的 `.embedding.json` 只保存非密钥设置及是否需要密钥。密钥不写进笔记、配置、Gist 或工具参数。使用密钥的服务在重启、插件重新加载或点击 **清除密钥** 后，需重新填写并保存才能恢复向量检索。更换服务地址不会沿用之前的密钥。无需密钥的本地服务可在重启后继续使用。
 
 ## Gist 多端同步
 
@@ -156,14 +197,14 @@ memory/
 ```
 
 - 新会话、成功压缩后或文件变动时，自动带入两份长期文件及今天、昨天的日记摘录。优先展示末尾的新记录。没有变化时不重复加入整份摘要。
-- 询问「上次」「之前」「继续」「待办」等历史问题时，额外按关键词检索旧记录。长期记录可加触发词，命中时按重要度每个范围最多召回三条。可手写下面这样的列表项。
+- 询问「上次」「之前」「继续」「待办」等历史问题时，额外检索旧记录。长期记录可加触发词，命中时按重要度每个范围最多召回三条。可手写下面这样的列表项。
 
 ```markdown
 - 新版本先跑集成测试，再生成变更说明。 <!-- trigger: 发布流程, release --> <!-- importance: 9 -->
 ```
 
-- 检索按列表项或段落分块，长段落有重叠。英文按词、中文按相邻字对匹配，结合词频、词的区分度、短语匹配、重要度和日期排序。分数用于排序，不表示置信度。未接入向量语义检索。搜索不到同义词时可改用文件里的原词或手写触发词。
-- 检测到接近 Harness 压缩阈值时，在常规对话中提醒模型保存必要的进度。若跨过预警窗口，成功压缩后补一次提醒。没有独立的后台总结任务，也不会把整个聊天或压缩摘要自动存入文件。重要事项可直接用命令保存。
+- 检索按列表项或段落分块，长段落有重叠。英文按词、中文按相邻字对匹配，结合词频、词的区分度、短语匹配、重要度和日期排序。开启向量检索后融合余弦相似度。分数用于排序，不表示置信度。
+- 检测到接近 Harness 压缩阈值时，在常规对话中提醒模型保存必要的进度。若跨过预警窗口，成功压缩后补一次提醒。不会把整个聊天或压缩摘要自动存入文件。重要事项可直接用命令保存。
 - 文件使用 UTF-8。仅支持顶层两个约定文件与 `memory/` 中以文字或数字开头的单层 Markdown 文件。单文件最多 256 KiB，每次搜索在每个范围内最多扫描 512 个候选路径和 2 MiB 正文。超限或不可读项见结果中的 `skipped`。无持久索引，无需重建。长期大量日记宜定期整理归档。
 
 ## 提供给智能体的工具
@@ -185,13 +226,13 @@ memory/
 ## 隐私与限制
 
 - 仅在本地工作区主会话使用。子代理和已选择远程执行主机的会话不能直接使用插件。只读或计划模式下不允许写入。若预设对工具设有白名单（例如本机版本的纯聊天模式），自动召回和模型工具可能不可用。建议用标准智能体模式。
-- 笔记明文保存在本机。自动带入的摘录、搜索结果和工具参数可能进入 Harness 会话记录及当前模型请求。命令本身不调用模型，命令结果仍可能写进 Harness 日志。遗忘操作只移除指定笔记，不会删除聊天历史、其他副本或备份。
+- 笔记明文保存在本机。自动带入的摘录、搜索结果和工具参数可能进入 Harness 会话记录及当前模型请求。命令结果可能写进 Harness 日志。开启向量检索后，搜索命令还会调用所选的 Embedding 服务。遗忘操作只移除指定笔记，不会删除聊天历史、其他副本或备份。
 - 拦截一些常见凭据格式，读取时遮盖已识别的敏感行。规则可能漏报或误报，勿存密钥或密码。历史内容被标为参考资料。请只放入自己信任的笔记，尤其是从其他应用导入时。
 - 写入先加工作区锁，使用同目录临时文件替换，拒绝路径穿越、联接及硬链接。若异常退出后持续提示写入忙，请先确认所有写入进程已退出，再检查该记忆目录下的 `.write.lock`。
 
 ## 源码安装、配置和卸载
 
-如需从源码安装，请下载并解压 [v1.4.0 源码](https://github.com/edwardlewis35/dsh-openclaw-memory/archive/refs/tags/v1.4.0.zip)，在包含 `install.ps1` 的目录打开 PowerShell 7。完全退出桌面端后，选择下方对应的命令。脚本使用桌面自带运行时，备份插件清单和锁文件，优先使用上级目录的同版本 tgz，缺少时由本地源码打包。脚本不会重启应用。
+如需从源码安装，请下载并解压 [v1.5.0 源码](https://github.com/edwardlewis35/dsh-openclaw-memory/archive/refs/tags/v1.5.0.zip)，在包含 `install.ps1` 的目录打开 PowerShell 7。完全退出桌面端后，选择下方对应的命令。脚本使用桌面自带运行时，备份插件清单和锁文件，优先使用上级目录的同版本 tgz，缺少时由本地源码打包。脚本不会重启应用。
 
 ```powershell
 # 安装或更新
@@ -203,7 +244,7 @@ pwsh -File .\install.ps1
 pwsh -File .\install.ps1 -Uninstall
 ```
 
-使用安装脚本时，安装包副本保存在 DSH_HOME 下的 `plugin-sources`，配置备份位于 `plugin-backups/dsh-openclaw-memory/`。卸载保留记忆文件。若要只在其他配置安装，使用对应环境的命令，例如 `dsh plugin --profile web add "file:/absolute/path/dsh-openclaw-memory-1.4.0.tgz"`。
+使用安装脚本时，安装包副本保存在 DSH_HOME 下的 `plugin-sources`，配置备份位于 `plugin-backups/dsh-openclaw-memory/`。卸载保留记忆文件。若要只在其他配置安装，使用对应环境的命令，例如 `dsh plugin --profile web add "file:/absolute/path/dsh-openclaw-memory-1.5.0.tgz"`。
 
 推荐使用图形设置。若需要直接编辑文件，可将以下条目合并进对应 profile 的 `cordis.patch.yml` 顶层数组。已有相同 id 时只更新对应字段，保留其他内容。若文件仅为 `[]`，可用下面的数组替代。刷新配置或重启后生效。
 

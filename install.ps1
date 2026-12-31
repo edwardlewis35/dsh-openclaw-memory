@@ -52,7 +52,7 @@ if (-not $Uninstall) {
   # pnpm pack normalizes the final newline of the manifest.
   $meta = Get-Content -LiteralPath (Join-Path $installed 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
   if ($meta.name -ne $package -or $meta.version -ne $version -or $meta.dsh.bundle.patch -ne './cordis.patch.yml') { throw 'Unexpected installed bundle.' }
-  foreach ($file in 'cordis.patch.yml','src\index.js','src\store.js','src\recall.js','src\search.js','src\plugin.js','src\manager.js','src\client.js','src\gist.js','src\sync.js','locale\zh.json','locale\en.json') {
+  foreach ($file in 'cordis.patch.yml','src\index.js','src\store.js','src\recall.js','src\search.js','src\plugin.js','src\manager.js','src\client.js','src\gist.js','src\sync.js','src\dream.js','src\embedding.js','src\retrieval.js','locale\zh.json','locale\en.json') {
     $src = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $file)).Hash
     $dst = (Get-FileHash -LiteralPath (Join-Path $installed $file)).Hash
     if ($src -ne $dst) { throw "Unexpected installed content in $file. Check adjacent .tgz and $backup" }

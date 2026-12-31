@@ -1,13 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { search, triggers } from './search.js'
+import { Retrieval } from './retrieval.js'
 
 const historical = /记得|记忆|回忆|提过|上次|以前|之前|进度|接着|继续|昨天|前天|上周|上个月|先前|偏好|决定过|约定|待办|\b(?:remember|previously|last time|earlier|decided|yesterday|resume|preference)\b/i
 const reminder = '上下文即将压缩或刚完成压缩。若有尚未保存且值得跨会话保留的关键进度、决定或待办，可用 memory_write 追加简短日记，默认写入当前工作区（scope=workspace）。遵循用户的记忆意愿。不保存聊天原文、凭据或猜测，无要点时直接继续。'
 
 function userText(messages) {
-  return messages.filter(m => m.source?.kind === 'user')
-    .flatMap(m => m.content.filter(block => block.type === 'text').map(b => b.text))
-    .join('\n').slice(-2000)
+  const last = messages.findLast(m => m.source?.kind === 'user')
+  return last?.content.filter(block => block.type === 'text').map(b => b.text).join('\n') ?? ''
 }
 
 function snapshotMessage(text) {
@@ -74,7 +74,8 @@ function digest(root, text) {
   return createHash('sha256').update(root).update('\0').update(text).digest('hex')
 }
 
-async function recall(store, query, state, config) {
+async function recall(store, message, state, config, retrieval, signal) {
+  const query = message.slice(-2000)
   const history = historical.test(query)
   const {docs, skipped} = await store.snapshotScopes('all', history)
   const current = docs.filter(doc => !doc.path.startsWith('memory/') || store.recent.includes(doc.path))
@@ -86,16 +87,20 @@ async function recall(store, query, state, config) {
   const suffix = '\n</workspace-memory>'
   const budget = config.contextChars - prefix.length - suffix.length
   // Search each source independently so a busy workspace cannot exhaust the global slots.
-  const groups = ['workspace', 'global'].map(scope => {
+  const groups = await Promise.all(['workspace', 'global'].map(async scope => {
     const inScope = doc => doc.scope === scope
     const notes = current.filter(inScope)
     const hits = triggers(notes, query)
-    if (history) hits.push(...search(docs.filter(inScope), query, {
-      maxResults:3, minScore:0.16, today:store.today, halfLifeDays:config.halfLifeDays
-    }))
+    if (history) {
+      const options = {maxResults:3, minScore:0.16, today:store.today, halfLifeDays:config.halfLifeDays}
+      // Never send a truncated prompt to a model. A removed prefix can hide a credential.
+      const source = docs.filter(inScope)
+      hits.push(...(query === message ? await retrieval.search(store, source, query, options, signal)
+        : search(source, query, options)))
+    }
     const cleared = update && state.scopes?.includes(scope)
     return size => section(scope, changed ? notes : [], hits, cleared, size)
-  })
+  }))
   if (!skipped.length) {
     state.fingerprint = fingerprint
     state.scopes = current.map(d => d.scope)
@@ -127,7 +132,7 @@ function nearLimit(ctx, agent) {
   return threshold > 0 && ctx.get('tokenMeter')?.measure(session).totalTokens >= threshold * 0.9
 }
 
-export function installRecall(ctx, config, sessionStore, canWrite) {
+export function installRecall(ctx, config, sessionStore, canWrite, retrieval = new Retrieval()) {
   const sessions = new WeakMap()
   function stateOf(session) {
     if (!sessions.has(session)) sessions.set(session, {})
@@ -156,7 +161,7 @@ export function installRecall(ctx, config, sessionStore, canWrite) {
       const query = userText(messages)
       const parts = []
       if (config.autoRecall && (query || (!state.fingerprint && !state.initialized))) {
-        const excerpt = await recall(store, query, state, config)
+        const excerpt = await recall(store, query, state, config, retrieval, signal)
         state.initialized = true
         if (excerpt) parts.push(excerpt)
       }

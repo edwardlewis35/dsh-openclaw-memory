@@ -1,6 +1,8 @@
 import { basename } from 'node:path'
 import { MemoryStore } from './store.js'
 import { SyncController } from './sync.js'
+import { dream } from './dream.js'
+import { Retrieval } from './retrieval.js'
 
 const endpoint = '/api/openclaw-memory/manage'
 const maxBytes = 16 * 1024
@@ -28,18 +30,18 @@ function targetOf(ctx, registry, workspace, sessionId, config, canWrite) {
 }
 
 // Timers retain only registry identifiers, not the request containing secrets.
-function permission(ctx, config, canWrite, workspaceId, sessionId, expected) {
+function permission(ctx, config, canWrite, workspaceId, sessionId, expected, task = '同步') {
   return () => {
     const registry = ctx.workspaceRegistry
     const workspace = registry.get(workspaceId)
-    if (!workspace) throw new Error('工作区已不可用，已暂停同步。')
+    if (!workspace) throw new Error('工作区已不可用，已暂停' + task + '。')
     const target = targetOf(ctx, registry, workspace, sessionId, config, canWrite)
-    if (target.scope !== expected) throw new Error('工作目录已变化，请重新确认同步范围。')
-    if (target.readOnly) throw new Error('当前处于只读或计划模式，已暂停同步。')
+    if (target.scope !== expected) throw new Error('工作目录已变化，请刷新后重试。')
+    if (target.readOnly) throw new Error('当前处于只读或计划模式，已暂停' + task + '。')
   }
 }
 
-export async function manage(ctx, config, canWrite, input, signal, sync) {
+export async function manage(ctx, config, canWrite, input, signal, sync, retrieval) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('无效的管理请求')
   const {action, workspaceId, sessionId, scope, path, line, revision, content, trigger, importance} = input
   const registry = ctx.workspaceRegistry
@@ -54,6 +56,14 @@ export async function manage(ctx, config, canWrite, input, signal, sync) {
   if (!workspace) throw new Error('工作区已不可用，请刷新列表')
   const target = targetOf(ctx, registry, workspace, sessionId, config, canWrite)
   const {cwd, readOnly} = target
+  const dreaming = ['dreamStatus','dreamSave','dreamPreview','dreamRun'].includes(action)
+  if (dreaming || ['embeddingStatus','embeddingTest','embeddingSave','embeddingLock'].includes(action)) {
+    if (!action.endsWith('Status') && scope !== target.scope) throw new Error('工作目录已变化，请刷新后重试')
+    const guard = permission(ctx, config, canWrite, workspaceId, sessionId, target.scope, dreaming ? '梦境整理' : '向量配置')
+    const status = dreaming ? await dream(target.store, input, guard, signal)
+      : await retrieval.manage(target.store, input, guard, signal)
+    return {...status, cwd, readOnly, scope:target.scope}
+  }
   if (['syncStatus','syncConnect','syncRun','syncLock','syncDisconnect'].includes(action)) {
     if (!sync || !['workspace','global'].includes(input.range)) throw new Error('请选择要同步的范围')
     if (action !== 'syncStatus' && scope !== target.scope) throw new Error('工作目录已变化，请刷新后重试')
@@ -82,7 +92,44 @@ export async function manage(ctx, config, canWrite, input, signal, sync) {
   throw new Error('无效操作或尚未确认删除')
 }
 
-export function installManager(ctx, config, canWrite) {
+// Resolve registered directories anew on every sweep. Include a subdirectory
+// while its local session is loaded. A read-only session vetoes its directory.
+function dreamTargets(ctx, config, canWrite) {
+  const registry = ctx.workspaceRegistry, targets = new Map()
+  const sessions = ctx.get('sessions')
+  for (const workspace of registry.list()) {
+    try {
+      for (const id of [undefined, ...workspace.sessionIds]) {
+        const session = id && sessions?.get(id)
+        if (id && (!session || session.header?.delegationDepth)) continue
+        const target = targetOf(ctx, registry, workspace, id, config, canWrite)
+        if (!targets.get(target.scope)?.readOnly) targets.set(target.scope, target)
+      }
+    } catch {
+      // An unavailable workspace must not stop other registered directories.
+      continue
+    }
+  }
+  return targets
+}
+
+export async function sweepDreams(ctx, config, canWrite, signal) {
+  if (config.readOnly) return
+  for (const {store, scope, readOnly} of dreamTargets(ctx, config, canWrite).values()) {
+    if (signal.aborted) return
+    if (readOnly) continue
+    const guard = () => {
+      const target = dreamTargets(ctx, config, canWrite).get(scope)
+      if (!target || target.readOnly) throw new Error('工作区或写入权限已变化，已暂停梦境整理。')
+    }
+    try { await dream(store, {action:'dreamTick'}, guard, signal) }
+    catch {
+      if (!signal.aborted) ctx.logger?.warn('openclaw-memory: 梦境整理未完成，请检查日记、目录和写入权限。')
+    }
+  }
+}
+
+export function installManager(ctx, config, canWrite, retrieval = new Retrieval()) {
   // Exact routes on the shared DSH connection are authenticated and owner-only.
   // The optional injection leaves headless profiles independent of the Web UI.
   ctx.inject(['connection','workspaceRegistry'], scope => {
@@ -102,7 +149,7 @@ export function installManager(ctx, config, canWrite) {
             input = JSON.parse(new TextDecoder().decode(raw))
           } catch { return reply({error:'无法读取请求'},400) }
           try {
-            return reply(await manage(scope, config, canWrite, input, request.signal, sync))
+            return reply(await manage(scope, config, canWrite, input, request.signal, sync, retrieval))
           } catch (error) {
             // Never log a memory payload, or surface OS error paths to the client.
             const safe = !error.code && /^[\u3400-\u9fff]/u.test(error.message)
@@ -110,7 +157,24 @@ export function installManager(ctx, config, canWrite) {
           }
         }
       })
-      return () => { sync.close(); unregister() }
+      const controller = new AbortController()
+      let timer
+      const schedule = ms => {
+        timer = setTimeout(async () => {
+          try { await sweepDreams(scope, config, canWrite, controller.signal) }
+          catch { scope.logger?.warn('openclaw-memory: 暂时无法检查梦境周期。') }
+          if (!controller.signal.aborted) schedule(60000)
+        }, ms)
+        timer.unref?.()
+      }
+      schedule(5000)
+      return () => {
+        controller.abort()
+        clearTimeout(timer)
+        retrieval.close()
+        sync.close()
+        unregister()
+      }
     }, 'openclaw-memory: management')
   })
 }

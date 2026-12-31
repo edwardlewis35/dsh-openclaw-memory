@@ -33,6 +33,7 @@ export function isMemoryPath(path) {
 // A conservative guard for common credential forms, not a general DLP classifier.
 const credential = /-----BEGIN [\w ]*PRIVATE KEY-----|\b(?:sk-|gh[pousr]_|github_pat_|AKIA)[\w-]{12,}|\bbearer\s+\S{8,}|(?:pass(?:word|wd)|api[-_ ]?key|secret|access[_ -]?token|token|密码|密钥|口令|令牌)["']?\s*(?:为|是|[=:：])\s*\S/i
 const hidden = '[已隐藏疑似凭据]'
+export const hasCredential = text => text.includes(hidden) || credential.test(text.normalize('NFKC'))
 function mask(text) {
   let inKey = false
   return text.split(/\r?\n/).map(line => {
@@ -216,14 +217,16 @@ export function validateSyncEntry(entry) {
   return {path, row}
 }
 
+// Dream consolidation and sync both cross a notebook boundary. Neither may
+// include a redacted, multiline, hidden or otherwise non-editable bullet.
+export function standaloneEntries(path, raw) {
+  const rows = raw.split(/\r?\n/)
+  return records({path, text:mask(raw)}).reverse().filter(item => syncable(item, rows[item.line - 1]))
+}
+
 function syncRows(path, raw) {
   const rows = raw.split(/\r?\n/)
-  const lines = new Map()
-  for (const item of records({path, text:mask(raw)}).reverse()) {
-    const row = rows[item.line - 1]
-    if (syncable(item, row)) lines.set(item.line, row)
-  }
-  return lines
+  return new Map(standaloneEntries(path, raw).map(({line}) => [line, rows[line - 1]]))
 }
 
 const sameRows = (a, b) => a.size === b.size && [...a].every(row => b.has(row))

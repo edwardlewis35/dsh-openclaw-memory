@@ -118,9 +118,9 @@ window.__ModuleLoader__.load({
 
     // Use DSH's authenticated owner connection, never a model tool or a conversation.
     async function request(payload, signal) {
-      if ((payload.token || payload.passphrase) && location.protocol==='http:' &&
+      if ((payload.token || payload.passphrase || payload.apiKey) && location.protocol==='http:' &&
           !['127.0.0.1','localhost','[::1]'].includes(location.hostname)) {
-        throw new Error('请在桌面版、本机回环地址或 HTTPS 页面输入同步凭据。')
+        throw new Error('请在桌面版、本机回环地址或 HTTPS 页面输入凭据。')
       }
       const send = globalThis.__DSH_TRANSPORT__?.fetch ?? ((url, init) => globalThis.fetch(url, init))
       const endpoint = new URL('api/openclaw-memory/manage',document.baseURI)
@@ -330,8 +330,9 @@ window.__ModuleLoader__.load({
     const syncNote = text => h('div',{style:muted},text)
     const syncField = (title,control) => h('label',{style:{...syncGrid,gap:5,flex:'1 1 170px'}},title,control)
 
-    function SyncPanel({sessionId,useSettings}) {
+    function WorkspacePanel({sessionId,useSettings,tab,title}) {
       const settings = useSettings(s=>s)
+      const sync = tab==='sync'
       const [spaces,setSpaces] = useState(null)
       const [selected,setSelected] = useState('')
       const [range,setRange] = useState('global')
@@ -348,24 +349,212 @@ window.__ModuleLoader__.load({
       },[sessionId,refresh])
       const current = spaces?.find(w=>w.id===selected) ?? spaces?.find(w=>w.current) ?? spaces?.[0]
       const workspaceId = current?.id
-      return h('section',{'aria-label':'Gist 同步',style:{...syncGrid,fontSize:14,lineHeight:1.55}},
+      return h('section',{'aria-label':title,style:{...syncGrid,fontSize:14,lineHeight:1.55}},
         h('div',{style:flex},
-          h('strong',{style:{fontSize:16}},'GitHub Gist 多端同步'),
+          h('strong',{style:{fontSize:16}},sync?'GitHub Gist 多端同步':tab==='dream'?'从日记提炼全局记忆':'Embedding 模型'),
           h('span',{style:{flex:1}}),
           actionButton('刷新状态',()=>{setSpaces(null);setRefresh(n=>n+1)},busy)),
-        syncNote('仅同步所选范围内可编辑的单行记忆。内容在本机加密，保存到 GitHub Secret Gist。'),
+        sync ? syncNote('仅同步所选范围内可编辑的单行记忆。内容在本机加密，保存到 GitHub Secret Gist。') : null,
         h('div',{style:flex},
-          syncField('同步范围',h('select',{'aria-label':'同步范围',style:inputStyle,disabled:busy,value:range,
+          sync ? syncField('同步范围',h('select',{'aria-label':'同步范围',style:inputStyle,disabled:busy,value:range,
             onChange:e=>setRange(e.target.value)},
-            h('option',{value:'global'},'全局记忆'),h('option',{value:'workspace'},'工作区记忆'))),
-          range==='workspace' && current ? syncField('工作区',
+            h('option',{value:'global'},'全局记忆'),h('option',{value:'workspace'},'工作区记忆'))) : null,
+          (!sync || range==='workspace') && current ? syncField('工作区',
             h('select',{'aria-label':'工作区',style:inputStyle,value:workspaceId,disabled:busy,
               onChange:e=>setSelected(e.target.value)},
               ...spaces.map(w=>h('option',{key:w.id,value:w.id},w.title==='default-workspace'?'默认工作区':w.title||w.cwd)))) : null),
         error ? h('div',{role:'alert',style:{color:danger}},error)
           : !current ? syncNote(spaces?'请先在 Harness 打开一个本地工作区。':'正在读取工作区…')
-          : h(SyncForm,{key:JSON.stringify([sessionId,workspaceId,range,refresh]),range,workspaceId,sessionId,
+          : h(sync ? SyncForm : WorkspaceForm,{key:JSON.stringify([sessionId,workspaceId,range,refresh]),tab,range,workspaceId,sessionId,
               busy,setBusy,readOnly:!settings.writable || settings.value?.readOnly}))
+    }
+
+    // A new form is mounted on every workspace or session change. Never reuse
+    // a preview, a pending request, or the contents of a password field.
+    function WorkspaceForm({workspaceId,sessionId,tab,busy,setBusy,readOnly}) {
+      const target = {workspaceId,sessionId}
+      const [status,setStatus] = useState(null)
+      const [error,setError] = useState('')
+      const [notice,setNotice] = useState('')
+      const controller = useRef(null)
+      const pending = useRef(false)
+      useEffect(()=>{
+        const active = new AbortController()
+        controller.current=active
+        request({action:tab+'Status',...target},active.signal)
+          .then(data=>{if(!active.signal.aborted) setStatus(data)})
+          .catch(e=>{if(!active.signal.aborted) setError(e.message)})
+        return ()=>active.abort()
+      },[])
+      if (!status) return error ? h('div',{role:'alert',style:{color:danger}},error) : syncNote('正在读取设置…')
+      const blocked = readOnly || status.readOnly
+      function reset() { setError('');setNotice('') }
+      async function submit(action,data,done) {
+        const signal = controller.current.signal
+        if (pending.current || signal.aborted || (blocked && !['dreamPreview','embeddingLock'].includes(action))) return
+        pending.current=true
+        setBusy(true)
+        reset()
+        try {
+          const result = await request({action,...target,scope:status.scope,...data},signal)
+          if (signal.aborted) return
+          if (action!=='embeddingTest') setStatus(result)
+          setNotice(done(result))
+        } catch(e) {
+          if (!signal.aborted) setError(e.message)
+        } finally {
+          pending.current=false
+          if (!signal.aborted) setBusy(false)
+        }
+      }
+      return h('div',{style:syncGrid},
+        h('div',{style:{...muted,fontSize:12,overflowWrap:'anywhere',marginTop:-8}},status.cwd),
+        blocked ? syncNote('当前处于只读或计划模式，暂时无法更改设置或写入记忆。') : null,
+        h(tab==='dream'?DreamForm:EmbeddingForm,{status,submit,busy,disabled:blocked||busy,reset}),
+        error ? h('div',{role:'alert',style:{color:danger,overflowWrap:'anywhere'}},error) : null,
+        h('div',{role:'status','aria-live':'polite',style:{color:accent}},busy?'正在处理…':notice))
+    }
+
+    const card = {...syncGrid,gap:7,padding:12,borderRadius:9,background:tint}
+    function check(title,checked,onChange,disabled) {
+      return h('label',{style:{...flex,cursor:disabled?'default':'pointer',fontWeight:550}},
+        h('input',{type:'checkbox','aria-label':title,checked,disabled,style:{margin:0,accentColor:'#168574'},
+          onChange:e=>onChange(e.target.checked)}),title)
+    }
+    const dreamFields = [
+      ['intervalHours','整理周期',1,720,'小时'],['lookbackDays','回看日记',1,90,'天'],
+      ['minDays','最少重复天数',2,30,'天'],['minImportance','最低重要度',1,10,'分']
+    ]
+    function DreamForm({status,submit,busy,disabled,reset}) {
+      const [draft,setDraft] = useState(null)
+      const [ids,setIds] = useState([])
+      const settings = draft ?? status.settings
+      const changed = Object.keys(settings).some(key=>settings[key]!==status.settings[key])
+      const invalid = dreamFields.find(([key,,min,max])=>!Number.isInteger(settings[key]) || settings[key]<min || settings[key]>max)
+      const candidates = status.candidates
+      function edit(patch) {
+        reset()
+        setIds([])
+        setDraft({...settings,...patch})
+      }
+      function save() {
+        submit('dreamSave',{settings},result=>{
+          setDraft(null)
+          return result.settings.enabled ? '已保存，自动整理已开启。' : '已保存，仅手动整理。'
+        })
+      }
+      function preview() {
+        submit('dreamPreview',{},()=>{setIds([]);setDraft(null);return ''})
+      }
+      function run() {
+        if (!ids.length || changed) return
+        submit('dreamRun',{ids},result=>{
+          setIds([])
+          return '已新增 '+result.saved+' 条全局记忆，原日记保留。'
+        })
+      }
+      const date = value => new Date(value).toLocaleString('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})
+      return h('div',{style:syncGrid},
+        h('div',{style:card},
+          check('周期自动整理',settings.enabled,enabled=>edit({enabled}),disabled),
+          syncNote('开启后会自动写入符合规则的日记。手动和自动写入的全局记忆对所有工作区可见，已连接全局 Gist 时也会参与同步。'),
+          h('div',{style:{...flex,fontSize:12,color:accent}},
+            h('span',null,'上次整理 · '+(status.lastRunAt?date(status.lastRunAt):'尚未运行')),
+            h('span',null,'下次整理 · '+(status.nextRunAt?date(status.nextRunAt):'仅手动')))),
+        h('div',{style:{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%, 205px),1fr))',gap:10}},
+          ...dreamFields.map(([key,title,min,max,unit])=>h('label',{key,style:{display:'grid',gap:4,minWidth:0}},
+            title,h('span',{style:flex},
+              h('input',{type:'number',step:1,min,max,'aria-label':title,style:{...inputStyle,flex:1},
+                value:settings[key],disabled,onChange:e=>edit({[key]:e.target.value===''?'':Number(e.target.value)})}),
+              h('span',{style:muted},unit))))),
+        syncNote('本机筛选跨天重复、达到重要度门槛或以 [全局] 开头的日记。符合一项即可，保留原文。'),
+        invalid ? h('div',{role:'alert',style:{color:danger}},invalid[1]+'需为 '+invalid[2]+' 至 '+invalid[3]+' 的整数。')
+          : changed ? syncNote('请先保存更改，再预览候选。首次启用或调整周期后，下一次整理从保存时起算。') : null,
+        h('div',{style:flex},
+          actionButton('预览候选',preview,busy||changed),
+          h('span',{style:{flex:1}}),
+          changed ? actionButton('取消',()=>{reset();setDraft(null)},busy) : null,
+          actionButton('保存梦境设置',save,disabled||!!invalid||!changed,primary)),
+        !candidates || changed ? null : h('div',{style:{...syncGrid,gap:9,borderTop:line,paddingTop:12}},
+          h('div',{style:flex},
+            h('strong',null,'候选记忆 · '+(status.total ?? candidates.length)+' 条'),
+            status.total>candidates.length ? syncNote('显示前 '+candidates.length+' 条') : null,
+            h('span',{style:{flex:1}}),
+            candidates.length ? actionButton(ids.length===candidates.length?'取消全选':'全选',
+              ()=>setIds(ids.length===candidates.length?[]:candidates.map(item=>item.id)),disabled,minor) : null),
+          !candidates.length ? syncNote('这段时间内没有可提炼的新记忆。') : h('div',{style:{overflowY:'auto',maxHeight:310}},
+            ...candidates.map(({id,content,dates,importance,reason})=>h('label',{key:id,style:{display:'flex',alignItems:'start',gap:9,
+              padding:'10px 6px',borderBottom:line,cursor:disabled?'default':'pointer',background:ids.includes(id)?tint:'transparent'}},
+              h('input',{type:'checkbox',checked:ids.includes(id),disabled,'aria-label':content,style:{marginTop:4,accentColor:'#168574'},
+                onChange:e=>setIds(e.target.checked?[...ids,id]:ids.filter(item=>item!==id))}),
+              h('span',{style:{minWidth:0,overflowWrap:'anywhere'}},content,
+                h('span',{title:dates.join('、'),style:{...muted,display:'block',marginTop:4}},
+                  reason+' · '+(importance?'重要度 '+importance+' · ':'')+(dates.length>1?dates.length+' 天 · ':'')+'最近 '+dates[0]))))),
+          candidates.length ? h('div',{style:flex},
+            h('span',{style:{...muted,flex:'1 1 160px'}},'已选 '+ids.length+' 条'+(settings.enabled?'，未选条目仍可能在下次自动整理时写入。':'，仅写入勾选的条目。')),
+            actionButton('写入全局记忆',run,disabled||!ids.length,primary)) : null))
+    }
+
+    function EmbeddingForm({status,submit,busy,disabled,reset}) {
+      const [draft,setDraft] = useState(null)
+      const keyInput = useRef(null)
+      const settings = draft ?? status.settings
+      const {enabled,includeGlobal,baseUrl,model,weight} = settings
+      const sameService = baseUrl.trim().replace(/\/+$/,'')===status.settings.baseUrl.replace(/\/+$/,'')
+      const locked = sameService && status.requiresKey && !status.hasKey
+      function clear() { if (keyInput.current) keyInput.current.value='' }
+      function edit(patch) {
+        if ('baseUrl' in patch) clear()
+        reset()
+        setDraft({...settings,...patch})
+      }
+      function send(action) {
+        const apiKey = keyInput.current?.value.trim()
+        submit(action,{settings,apiKey},result=>{
+          if (action==='embeddingTest') return '连接成功，向量维度为 '+result.dimensions+'。测试未更改已保存的配置。'
+          clear()
+          setDraft(null)
+          if (!result.settings.enabled) return '设置已保存，当前仅使用关键词检索。'
+          return result.requiresKey && !result.hasKey ? '设置已保存，重新输入密钥并保存后恢复向量检索。' : '已为此工作区启用混合检索。'
+        })
+      }
+      function lock() {
+        clear()
+        submit('embeddingLock',{},()=> '密钥已清除，当前仅使用关键词检索。')
+      }
+      const field = (title,attrs)=>syncField(title,h('input',{style:inputStyle,'aria-label':title,disabled,
+        autoComplete:'off',spellCheck:false,...attrs}))
+      const invalid = !model.trim() || !baseUrl.trim()
+      const percent = Math.round(weight*100)
+      return h('div',{style:syncGrid},
+        h('div',{style:card},
+          check('启用向量检索',enabled,enabled=>edit({enabled}),disabled),
+          syncNote('搜索与历史召回会把查询内容和当前工作区的记忆片段发送给下方服务。模型不可用时自动回退到关键词检索。'),
+          check('允许发送全局记忆',includeGlobal,includeGlobal=>edit({includeGlobal}),disabled),
+          !includeGlobal ? syncNote('全局记忆仍可通过关键词检索。') : null),
+        h('div',{style:{...syncGrid,gap:5}},
+          field('服务基址',{type:'url',maxLength:1024,placeholder:'http://127.0.0.1:11434/v1',
+            value:baseUrl,onChange:e=>edit({baseUrl:e.target.value})}),
+          syncNote('填写 OpenAI 兼容基址，通常以 /v1 结尾。仅支持 HTTPS 或本机回环 HTTP。')),
+        h('div',{style:flex},
+          field('Embedding 模型',{maxLength:200,placeholder:'nomic-embed-text',value:model,onChange:e=>edit({model:e.target.value})}),
+          field('API 密钥',{type:'password',ref:keyInput,autoComplete:'new-password',maxLength:4096,onChange:reset,
+            placeholder:sameService && status.hasKey?'留空沿用本次密钥':locked?'请重新填写密钥':'可选'})),
+        h('div',{style:{...flex,marginTop:-6}},
+          h('div',{style:{...muted,flex:'1 1 180px'}},locked?'密钥已锁定。重新填写并保存前仅使用关键词检索。':
+            '密钥仅存于本次运行的内存中。重启后需重新填写并保存。'),
+          status.hasKey ? actionButton('清除密钥',lock,busy,minor) : null),
+        h('label',{style:{...syncGrid,gap:5}},
+          h('span',{style:{...flex,justifyContent:'space-between'}},
+            h('strong',{style:{color:accent}},'向量权重 '+percent+'%'),h('span',{style:muted},'关键词 '+(100-percent)+'%')),
+          h('input',{type:'range','aria-label':'向量权重',style:{width:'100%',margin:0,accentColor:'#168574'},disabled,
+            min:0.1,max:0.9,step:0.05,value:weight,onChange:e=>edit({weight:Number(e.target.value)})})),
+        syncNote('测试连接仅发送示例文字。保存后，设置只对所选工作区生效。'),
+        h('div',{style:flex},
+          actionButton('测试连接',()=>send('embeddingTest'),disabled||invalid),
+          h('span',{style:{flex:1}}),
+          draft ? actionButton('取消',()=>{clear();reset();setDraft(null)},busy) : null,
+          actionButton('保存向量设置',()=>send('embeddingSave'),disabled||invalid,primary)))
     }
 
     // Remount on each scope change. Neither credentials nor a prior binding
@@ -497,15 +686,17 @@ window.__ModuleLoader__.load({
         h('div',{role:'status','aria-live':'polite',style:{color:accent}},locked?'正在处理…':notice))
     }
 
+    const pages = {manage:'记忆管理',settings:'记忆设置',dream:'梦境整理',embedding:'向量检索',sync:'Gist 同步'}
     function MemoryPanel(props) {
       const [tab,setTab] = useState('manage')
-      if (props.view==='summary') return '管理记忆、自动召回和加密的 Gist 多端同步。'
+      if (props.view==='summary') return '管理记忆、自动召回、梦境整理、向量检索和加密的 Gist 多端同步。'
       return h('div',null,
-        h('nav',{'aria-label':'工作区记忆页面',style:{...flex,gap:4,marginBottom:16}},
-          ...[['manage','记忆管理'],['settings','记忆设置'],['sync','Gist 同步']].map(([id,title]) =>
-            actionButton(title,()=>setTab(id),false,{padding:'7px 14px',fontWeight:550,
+        h('nav',{'aria-label':'工作区记忆页面',style:{...flex,gap:3,marginBottom:16}},
+          ...Object.entries(pages).map(([id,title]) =>
+            actionButton(title,()=>setTab(id),false,{padding:'7px 9px',fontWeight:550,
               ...(tab===id?primary:{borderColor:'transparent'})},{key:id,'aria-pressed':tab===id}))),
-        tab==='manage' ? h(Manager,props) : tab==='sync' ? h(SyncPanel,{...props,key:props.sessionId}) : h(MemorySettings,props))
+        tab==='manage' ? h(Manager,props) : tab==='settings' ? h(MemorySettings,props)
+          : h(WorkspacePanel,{...props,key:JSON.stringify([tab,props.sessionId]),tab,title:pages[tab]}))
     }
     return {
       inject:['slots','configForms','sessions'],

@@ -3,8 +3,10 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createServer } from 'node:http'
 import { apply } from '../src/index.js'
 import { MemoryStore } from '../src/store.js'
+import { Retrieval } from '../src/retrieval.js'
 
 async function setup(t, config) {
   const home = await mkdtemp(join(tmpdir(), 'dsh-memory-plugin-'))
@@ -43,6 +45,49 @@ async function setup(t, config) {
   }
   return {home, cwd, session, agent, tools, services, warnings, cmd, call, event, step}
 }
+
+test('本机向量服务启用后工具、命令与历史召回复用同一模型，只发送最新问题和已授权笔记', async t => {
+  const requests = []
+  const server = createServer(async (req, res) => {
+    const bytes = []
+    for await (const data of req) bytes.push(data)
+    const {model, input} = JSON.parse(Buffer.concat(bytes))
+    requests.push({model, input, url:req.url})
+    const data = input.map((text,index) => ({index, embedding:/出行|通勤|骑车/.test(text) ? [1,0] : [0,1]}))
+    res.writeHead(200,{'Content-Type':'application/json'})
+    res.end(JSON.stringify({data}))
+  })
+  await new Promise((resolve,reject) => server.once('error',reject).listen(0,'127.0.0.1',resolve))
+  t.after(() => server.close())
+  const h = await setup(t,{halfLifeDays:0})
+  const now = new Date()
+  now.setDate(now.getDate()-10)
+  const store = new MemoryStore(h.cwd,h.home,now)
+  await store.write({target:'daily', content:'固定骑车到公司'})
+  await store.selectScope('global').write({target:'long',content:'不可发送的共享笔记'})
+  const query = '通勤方式'
+  assert.deepEqual((await h.call('search',{query})).results,[])
+  const profile = new Retrieval()
+  const settings = {enabled:true,baseUrl:'http://127.0.0.1:'+server.address().port+'/v1',
+    model:'example/zh-embedding',weight:0.6,includeGlobal:false}
+  await profile.manage(store,{action:'embeddingSave',settings},()=>{})
+  const {results} = await h.call('search',{query})
+  assert.match(results[0].snippet,/骑车/)
+  assert.equal(results[0].scope,'workspace')
+  assert.match((await h.cmd('search 出行')).text,/骑车/)
+  const user = text => ({source:{kind:'user'},content:[{type:'text',text}]})
+  assert.match(await h.step('x',{messages:[user('不应拼接前面的内容'),user('之前怎么出行')]}),/骑车/)
+  assert.deepEqual(requests.flatMap(r=>r.input).sort(),[query,'固定骑车到公司','出行','之前怎么出行'].sort())
+  assert.ok(requests.every(r=>r.model===settings.model && r.url==='/v1/embeddings'))
+  const total = requests.length
+  await h.step('之前'+'好'.repeat(2000)+'之前怎么通勤')
+  await h.step('一般聊天')
+  await h.call('search',{query:'共享笔记',scope:'global'})
+  assert.equal(requests.length,total)
+  await profile.manage(store,{action:'embeddingSave',settings:{...settings,includeGlobal:true}},()=>{})
+  await h.call('search',{query:'共享笔记',scope:'global'})
+  assert.ok(requests.at(-1).input.includes('不可发送的共享笔记'))
+})
 
 test('五个工具、用户命令、跨会话召回、去重和修订', async t => {
   const h = await setup(t)

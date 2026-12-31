@@ -112,6 +112,25 @@ export function search(docs, query, {
   return top(hits, Math.min(200, maxResults))
 }
 
+// Both retrieval methods use the same coordinates, decay, and duplicate rules.
+// A record outside the embedding budget (or permission) keeps its keyword score.
+export function blend(keywords, candidates, weight, {
+  maxResults = 6, minScore = 0, today = new Date().toISOString().slice(0, 10), halfLifeDays = 30,
+} = {}) {
+  const hits = new Map(keywords.map(hit => [hit.citation, hit]))
+  for (const {entry, similarity} of candidates) {
+    const hit = result(entry, 0)
+    const lexical = hits.get(hit.citation)
+    const age = freshness(entry.path, today, halfLifeDays)
+    // A weak positive cosine is common even for unrelated notes.
+    const semantic = similarity < 0.35 ? 0 : Math.min(1, similarity * (0.9 + 0.02 * entry.importance)) * age
+    if (!semantic && !lexical) continue
+    hit.score = weight * semantic + (1 - weight) * (lexical?.score ?? 0)
+    hits.set(hit.citation, hit)
+  }
+  return top([...hits.values()].filter(hit => hit.score >= minScore), Math.min(200, maxResults))
+}
+
 // Treat CJK text around a Latin phrase as a boundary ("请跑CI检查").
 const inWord = ch => /[\p{L}\p{N}_]/u.test(ch) && !cjk.test(ch)
 function matchesTrigger(message, raw) {

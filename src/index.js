@@ -1,5 +1,5 @@
 import { MemoryStore } from './store.js'
-import { search } from './search.js'
+import { Retrieval } from './retrieval.js'
 import { installRecall } from './recall.js'
 import { installManager } from './manager.js'
 
@@ -24,16 +24,17 @@ const content = str('单条完整正文，最多 800 字符，单行，不带列
 
 const tools = {
   memory_search: {
-    description:'按中英文关键词、短语或日期查找工作区和全局记忆。结果含范围 scope、原文路径 path、分数、行号和 citation。',
+    description:'按中英文关键词、短语或日期查找工作区和全局记忆。启用向量检索后也匹配相关语义。结果含范围 scope、原文路径 path、分数、行号和 citation。',
     properties:{scope:searchScope, query:str('简短关键词或日期'), maxResults:int('1–20，默认 6'), minScore:{type:'number',description:'最低分 0–1，默认 0'}},
     required:['query'],
-    async run(store, {query, maxResults=6, minScore=0, scope='all'}, config) {
+    async run(store, {query, maxResults=6, minScore=0, scope='all'}, config, signal, retrieval) {
       if (typeof query !== 'string' || !query.trim() || query.length > 1000 ||
           !Number.isInteger(maxResults) || maxResults < 1 || maxResults > 20 ||
           !Number.isFinite(minScore) || minScore < 0 || minScore > 1)
         throw new Error('请提供 1–1000 字符的查询，maxResults 为 1–20 的整数，minScore 为 0–1')
       const {docs, skipped} = await store.snapshotScopes(scope)
-      return {results:search(docs, query, {maxResults, minScore, today:store.today, halfLifeDays:config.halfLifeDays}), skipped}
+      const options = {maxResults, minScore, today:store.today, halfLifeDays:config.halfLifeDays}
+      return {results:await retrieval.search(store, docs, query, options, signal), skipped}
     }
   },
   memory_get: {
@@ -92,6 +93,7 @@ function settings(input = {}) {
 
 export function apply(ctx, input) {
   const config = settings(input)
+  const retrieval = new Retrieval()
   // Desktop scopes the plan service to a private group. Listen for its logged
   // transitions, and recover the last one once when a session resumes.
   const planning = new WeakMap()
@@ -143,7 +145,7 @@ export function apply(ctx, input) {
             }))
           throw new Error('请按工具定义提供参数')
         const options = {...config, readOnly}
-        if (id === 'memory_search') return tool.run(store, args, options, signal)
+        if (id === 'memory_search') return tool.run(store, args, options, signal, retrieval)
         const {scope = 'workspace', ...params} = args
         const result = await tool.run(store.selectScope(scope), params, options, signal)
         return {scope, ...result}
@@ -180,7 +182,7 @@ export function apply(ctx, input) {
           ].filter(Boolean).join('\n'))
         }
         if (op === 'search') {
-          const {results, skipped} = await tools.memory_search.run(workspace, {query:body, scope:selected ?? 'all'}, config)
+          const {results, skipped} = await tools.memory_search.run(workspace, {query:body, scope:selected ?? 'all'}, config, signal, retrieval)
           return ok((results.map(hit => hit.citation + '  ' + hit.snippet).join('\n') || '未找到匹配的记忆')
             + (skipped.length ? '\n有文件被跳过。' : ''))
         }
@@ -207,6 +209,6 @@ export function apply(ctx, input) {
       }
     }
   })
-  installRecall(ctx, config, sessionStore, canWrite)
-  if (ctx.inject) installManager(ctx, config, canWrite)
+  installRecall(ctx, config, sessionStore, canWrite, retrieval)
+  if (ctx.inject) installManager(ctx, config, canWrite, retrieval)
 }

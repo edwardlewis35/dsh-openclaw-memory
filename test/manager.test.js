@@ -3,7 +3,10 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { installManager, manage } from '../src/manager.js'
+import { installManager, manage, sweepDreams } from '../src/manager.js'
+import { Retrieval } from '../src/retrieval.js'
+import { MemoryStore } from '../src/store.js'
+import { dream } from '../src/dream.js'
 import { SyncController } from '../src/sync.js'
 import { GistClient } from '../src/gist.js'
 
@@ -219,6 +222,83 @@ test('同步管理接口通过加密 Gist 在两个目录收发，不返回凭�
   session.cwd=join(session.cwd,'changed')
   await assert.rejects(run(request),/工作目录/)
   assert.equal(network,count)
+})
+
+test('管理接口只接受已预览的候选，允许只读预览，拒绝旧目录及外部调用定时操作', async t => {
+  const {call, list, agent, session} = await setup(t)
+  const {settings, scope} = await call({...active, action:'dreamStatus'})
+  const run = input => call({...active, scope, ...input})
+  await run({action:'create', kind:'daily', content:'[全局] 文档需要版本号'})
+  await assert.rejects(run({action:'dreamTick'}), /无效/)
+  agent.writable = false
+  const {candidates} = await run({action:'dreamPreview'})
+  assert.equal(candidates.length, 1)
+  const choose = {action:'dreamRun',ids:[candidates[0].id]}
+  await assert.rejects(run(choose), /只读/)
+  await assert.rejects(run({action:'dreamSave', settings}), /只读/)
+  agent.writable = true
+  const old = session.cwd
+  session.cwd = join(old, 'changed')
+  await assert.rejects(run(choose), /工作目录/)
+  session.cwd = old
+  assert.equal((await run(choose)).saved, 1)
+  const global = await list({workspaceId:'beta',range:'global'})
+  assert.equal(global.items[0].content, '文档需要版本号')
+  assert.equal((await list()).items[0].content, '[全局] 文档需要版本号')
+})
+
+test('定时器检查主目录和当前子目录，尊重计划、只读和插件退出，再次扫描不会重复写入', async t => {
+  const {ctx, config, canWrite, agent, home, session, list} = await setup(t)
+  const controller = new AbortController()
+  const tick = () => sweepDreams(ctx, config, canWrite, controller.signal)
+  async function prepare(cwd, content) {
+    const store = new MemoryStore(cwd,home,new Date(Date.now() - 7200000))
+    await store.write({target:'daily', content:'[全局] '+content})
+    const {settings} = await dream(store,{action:'dreamStatus'})
+    await dream(store,{action:'dreamSave',settings:{...settings,enabled:true,intervalHours:1}},()=>{})
+  }
+  await prepare(session.cwd,'写作附出处')
+  await prepare(join(home,'b'),'英文日期用统一格式')
+  // A second registration of the same directory cannot bypass plan mode.
+  ctx.workspaceRegistry.list().push({id:'alias',defaultEnvironmentId:join('a','子项目'),sessionIds:[]})
+  const count = async () => (await list({workspaceId:'alpha',range:'global'})).total
+  config.readOnly = true
+  await tick()
+  assert.equal(await count(),0)
+  config.readOnly = false
+  agent.writable = false
+  await tick()
+  assert.equal(await count(),1)
+  agent.writable = true
+  await tick()
+  await tick()
+  assert.equal(await count(),2)
+  await prepare(join(home,'a'),'技术文档附术语表')
+  controller.abort()
+  await tick()
+  assert.equal(await count(),2)
+})
+
+test('向量设置按工作目录隔离，试连不写入且检查读写权限，切目录后旧配置不可提交', async t => {
+  const {ctx, config, canWrite, session} = await setup(t)
+  const calls = []
+  const retrieval = new Retrieval({test:profile => { calls.push(profile.model); return {dimensions:3} },clear(){}})
+  const run = input => manage(ctx, config, canWrite, {...active, ...input}, undefined, undefined, retrieval)
+  const {scope, settings} = await run({action:'embeddingStatus'})
+  const test = {scope, action:'embeddingTest', settings:{...settings,model:'fixture',enabled:true}}
+  const save = {...test,action:'embeddingSave'}
+  config.readOnly = true
+  await assert.rejects(run(test),/只读/)
+  await assert.rejects(run(save),/只读/)
+  config.readOnly = false
+  assert.equal((await run(test)).dimensions,3)
+  assert.equal((await run({action:'embeddingStatus'})).settings.enabled,false)
+  assert.equal((await run(save)).settings.enabled,true)
+  session.cwd=join(session.cwd,'another')
+  await assert.rejects(run(save),/工作目录/)
+  await assert.rejects(run(test),/工作目录/)
+  assert.equal((await run({action:'embeddingStatus'})).settings.enabled,false)
+  assert.deepEqual(calls,['fixture'])
 })
 
 test('原生连接只注册 POST 管理接口，JSON 请求通过真实存储往返且响应禁止缓存', async t => {
