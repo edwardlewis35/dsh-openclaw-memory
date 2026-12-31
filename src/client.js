@@ -15,10 +15,11 @@ window.__ModuleLoader__.load({
     const line = '1px solid color-mix(in srgb, currentColor 14%, transparent)'
     const plain = {font:'inherit', color:'inherit', border:line, borderRadius:8, background:'transparent', padding:'7px 14px'}
 
-    function MemorySettings({useSettings, save, view}) {
+    function MemorySettings({useSettings, save, view, sessionId}) {
       const source = useSettings(state => state)
       const [draft, setDraft] = useState(null)
       const [saving, setSaving] = useState(false)
+      const [installing, setInstalling] = useState(false)
       const [message, setMessage] = useState('')
       const pending = useRef(false)
       const prefix = useId()
@@ -26,7 +27,7 @@ window.__ModuleLoader__.load({
       if (!source.value) return h('p', {role:'status'}, source.status === 'loading' ? '正在读取记忆设置…' : '当前配置不可用，请确认插件已启用。')
 
       const value = draft?.value ?? source.value
-      const writable = !!source.writable && !saving
+      const writable = !!source.writable && !saving && !installing
       const stale = !!draft && draft.revision !== source.revision && !saving
       const chars = Number(value.contextChars)
       const days = Number(value.halfLifeDays)
@@ -97,7 +98,9 @@ window.__ModuleLoader__.load({
           (changed.length > 0 || stale || error) ? button('取消',cancel,!saving) : null,
           button(saving ? '正在保存…' : '保存设置', submit, valid, true)),
         h('div',{role:'status','aria-live':'polite',style:{...muted,marginTop:8,textAlign:'right'}},status),
-        h('p',{style:{...muted,margin:'10px 0 0'}},'在会话中输入 ',h('code',null,'/memory'),' 查看笔记目录。召回的内容会随对话发送给当前模型。'))
+        h('p',{style:{...muted,margin:'10px 0 0'}},'在会话中输入 ',h('code',null,'/memory'),' 查看笔记目录。召回的内容会随对话发送给当前模型。'),
+        h(UpdatePanel,{key:sessionId,sessionId,setInstalling,readOnly:!source.writable||source.value.readOnly,
+          dirty:saving||stale||changed.length>0}))
     }
     const labels = {all:'全部', user:'用户偏好', long:'长期记忆', daily:'日记'}
     const ranges = {all:'全部范围', workspace:'当前工作区', global:'全局记忆'}
@@ -131,6 +134,81 @@ window.__ModuleLoader__.load({
       const data = await response.json()
       if (!response.ok || data.error) throw new Error(data.error || '无法操作记忆，请重试。')
       return data
+    }
+
+    function UpdatePanel({sessionId,setInstalling,readOnly,dirty}) {
+      const [info,setInfo] = useState(null)
+      const [busy,setBusy] = useState('')
+      const [confirm,setConfirm] = useState(false)
+      const [error,setError] = useState('')
+      const [notice,setNotice] = useState('')
+      const pending = useRef(null)
+      const release = info?.release
+      const restart = info?.restartRequired || (info?.installed && info.installed!==info.current)
+      const available = !!release && info.available && !restart
+      const blocked = !info?.supported || info.readOnly || readOnly || dirty
+      async function run(action) {
+        const install = action==='updateInstall'
+        if (pending.current || (install && (!available || blocked || !confirm))) return
+        const controller = new AbortController()
+        pending.current=controller
+        setBusy(action);setError('');setNotice('');setConfirm(false)
+        const payload = {action,sessionId}
+        if (install) {
+          setInstalling(true)
+          Object.assign(payload,{confirm:true,version:release.version,digest:release.digest})
+        }
+        try {
+          const result = await request(payload,controller.signal)
+          if (controller.signal.aborted) return
+          setInfo(result)
+          if (install) setNotice('已安装 v'+result.installed+'。')
+          else if (action==='updateCheck' && !result.available && !result.restartRequired)
+            setNotice('没有可用更新。')
+        } catch(e) {
+          if (controller.signal.aborted) return
+          setInfo(old=>old && {...old,release:undefined,available:false})
+          setError(/^[\u3400-\u9fff]/u.test(e.message) ? e.message : install
+            ? '暂时无法确认安装结果，请重新打开记忆设置核对版本。' : '无法读取版本信息，请稍后重试。')
+        } finally {
+          if (!controller.signal.aborted) {
+            pending.current=null
+            setBusy('')
+            if (install) setInstalling(false)
+          }
+        }
+      }
+      useEffect(()=>{
+        run('updateStatus')
+        return ()=>{pending.current?.abort();pending.current=null;setInstalling(false)}
+      },[])
+      const note = !info ? '' : restart ? '请在方便时手动重启 Harness，让已安装版本生效。'
+        : !info.supported ? '当前安装方式不支持直接更新，可在发布说明中下载安装包。'
+        : info.readOnly || readOnly ? '只读或计划模式下无法安装更新。'
+        : dirty ? '更新前请先保存或取消上方的更改。' : ''
+      return h('section',{'aria-label':'插件更新',style:{...syncGrid,gap:9,borderTop:line,marginTop:18,paddingTop:15}},
+        h('div',{style:flex},
+          h('strong',{style:{fontSize:16}},'插件更新'),h('span',{style:{flex:1}}),
+          actionButton(busy==='updateCheck'?'正在检查…':'检查更新',()=>run('updateCheck'),busy||confirm)),
+        info ? h('div',{style:{...flex,...muted,gap:16}},
+          h('span',null,'运行版本 · v'+info.current),
+          h('span',null,'已安装 · '+(info.installed?'v'+info.installed:'未知'))) : null,
+        release ? h('div',{style:flex},
+          h('strong',{style:{color:accent}},'最新版本 · v'+release.version),
+          h('a',{href:release.url,target:'_blank',rel:'noopener noreferrer',style:{fontSize:13,color:accent,textDecoration:'underline'}},'发布说明'),
+          h('span',{style:{flex:1}}),
+          available && !confirm ? actionButton('更新至 v'+release.version,()=>setConfirm(true),busy||blocked,primary) : null) : null,
+        confirm && available ? h('div',{style:card},
+          h('strong',null,'确认安装 v'+release.version+'？'),
+          syncNote('将从 GitHub 下载插件包（'+Math.ceil(release.size/1024)+' KiB），校验 SHA-256 后仅更新本插件。不会自动重启 Harness。'),
+          h('div',{style:{...flex,justifyContent:'flex-end'}},
+            actionButton('取消',()=>setConfirm(false),busy),
+            actionButton('确认安装',()=>run('updateInstall'),busy||blocked,primary))) : null,
+        note ? syncNote(note) : null,
+        error ? h('div',{role:'alert',style:{color:danger}},error) : null,
+        busy || notice ? h('div',{role:'status',style:{...muted,color:accent}},
+          busy==='updateInstall'?'正在下载、校验并安装，请保持 Harness 运行…':
+          busy==='updateStatus'?'正在读取本机版本…':busy?'正在查询 GitHub 发布版本…':notice) : null)
     }
 
     function Editor({draft, setDraft, busy, readOnly, commit, error}) {

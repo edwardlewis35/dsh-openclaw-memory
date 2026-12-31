@@ -3,6 +3,7 @@ import { MemoryStore } from './store.js'
 import { SyncController } from './sync.js'
 import { dream } from './dream.js'
 import { Retrieval } from './retrieval.js'
+import { Updates } from './updates.js'
 
 const endpoint = '/api/openclaw-memory/manage'
 const maxBytes = 16 * 1024
@@ -41,11 +42,13 @@ function permission(ctx, config, canWrite, workspaceId, sessionId, expected, tas
   }
 }
 
-export async function manage(ctx, config, canWrite, input, signal, sync, retrieval) {
+export async function manage(ctx, config, canWrite, input, signal, sync, retrieval, updates) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('无效的管理请求')
   const {action, workspaceId, sessionId, scope, path, line, revision, content, trigger, importance} = input
   const registry = ctx.workspaceRegistry
   if (sessionId !== undefined && typeof sessionId !== 'string') throw new Error('无效会话')
+  if (updates && ['updateStatus','updateCheck','updateInstall'].includes(action))
+    return updates.run(ctx, config, canWrite, input, signal)
   if (action === 'workspaces') {
     return {spaces:registry.list().map(w => ({
       id:w.id, title:w.title, cwd:registry.environments.mainDirectory(w.defaultEnvironmentId),
@@ -135,6 +138,7 @@ export function installManager(ctx, config, canWrite, retrieval = new Retrieval(
   ctx.inject(['connection','workspaceRegistry'], scope => {
     scope.effect(() => {
       const sync = new SyncController()
+      const updates = new Updates()
       const unregister = scope.connection.fetch.register({
         path:endpoint, methods:['POST'], requestBody:'buffered',
         async fetch(request) {
@@ -149,7 +153,7 @@ export function installManager(ctx, config, canWrite, retrieval = new Retrieval(
             input = JSON.parse(new TextDecoder().decode(raw))
           } catch { return reply({error:'无法读取请求'},400) }
           try {
-            return reply(await manage(scope, config, canWrite, input, request.signal, sync, retrieval))
+            return reply(await manage(scope, config, canWrite, input, request.signal, sync, retrieval, updates))
           } catch (error) {
             // Never log a memory payload, or surface OS error paths to the client.
             const safe = !error.code && /^[\u3400-\u9fff]/u.test(error.message)
