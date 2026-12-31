@@ -2,9 +2,9 @@
 
 `dsh-openclaw-memory` 为 DeepSeek Harness 0.4 提供本地 Markdown 记忆。你可以让所有工作区共享语言偏好，把项目规范和进度留在各自的工作区。新会话自动召回两处的相关笔记，无需部署检索服务。
 
-**[下载 v1.5.0 安装包](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.5.0/dsh-openclaw-memory-1.5.0.tgz)** · [版本说明](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/tag/v1.5.0) · [梦境整理](#梦境整理) · [向量检索](#向量检索) · [Gist 多端同步](#gist-多端同步) · [记忆管理截图](#记忆管理)
+**[下载 v1.5.1 安装包](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.5.1/dsh-openclaw-memory-1.5.1.tgz)** · [版本说明](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/tag/v1.5.1) · [梦境整理](#梦境整理) · [向量检索](#向量检索) · [Gist 多端同步](#gist-多端同步) · [记忆管理截图](#记忆管理)
 
-v1.5.0 支持[在 Harness 内直接更新插件](#在-harness-内直接更新插件)，新增 **梦境整理** 和 **向量检索**。你可以从工作区日记中挑选值得跨项目保留的内容，也可以指定 Embedding 模型做语义搜索。自动整理和向量检索都按工作区设置，默认关闭。升级保留原有 Markdown 记忆和 Gist 绑定。
+v1.5.1 改进了[插件内更新](#在-harness-内直接更新插件)，修复了热重载后可能误报更新失败的问题。GitHub 匿名 API 限流时，插件可通过公开发布页核验安装包。升级保留原有 Markdown 记忆和 Gist 绑定。
 
 ## 安装教程
 
@@ -12,14 +12,14 @@ v1.5.0 支持[在 Harness 内直接更新插件](#在-harness-内直接更新插
 
 ### 通过插件页安装
 
-1. 打开 [v1.5.0 发布页](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/tag/v1.5.0)，在 **Assets** 下下载 **[dsh-openclaw-memory-1.5.0.tgz](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.5.0/dsh-openclaw-memory-1.5.0.tgz)**。保留原文件，无需解压。建议放在固定的本地目录，方便以后重新安装。
+1. 打开 [v1.5.1 发布页](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/tag/v1.5.1)，在 **Assets** 下下载 **[dsh-openclaw-memory-1.5.1.tgz](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.5.1/dsh-openclaw-memory-1.5.1.tgz)**。保留原文件，无需解压。建议放在固定的本地目录，方便以后重新安装。
 2. 打开 DeepSeek Harness，点击左侧 **插件**，再点击右上角 **添加插件**。在输入框粘贴 `file:` 加安装包的完整路径。例如文件保存在 `C:\DSH` 时，填写下面这一行。使用自己的实际路径，不加引号。
 
    ```text
-   file:C:\DSH\dsh-openclaw-memory-1.5.0.tgz
+   file:C:\DSH\dsh-openclaw-memory-1.5.1.tgz
    ```
 
-3. 点击 **安装**，等界面显示 **已安装** 和 **版本 1.5.0**，再点击 **立即启用**。若界面尚未更新，请完全退出并重新打开 Harness。
+3. 点击 **安装**，等界面显示 **已安装** 和 **版本 1.5.1**，再点击 **立即启用**。若界面尚未更新，请完全退出并重新打开 Harness。
 4. 进入 **插件 → 已安装 → 工作区记忆 · OpenClaw Memory → 设置**。会看到 **记忆管理**、**记忆设置**、**梦境整理**、**向量检索** 和 **Gist 同步**。可以先[新增第一条记忆](#记忆管理)，也可以在标准智能体会话中输入 `/memory` 检查记忆目录和读写状态。
 
 **从旧版升级** 时，若插件页提示先卸载第三方插件，可先卸载旧版本，再按上面的步骤安装。笔记独立保存在 `DSH_HOME` 下，卸载插件会保留笔记，旧版的工作区记录也不会自动变成全局记录。
@@ -41,13 +41,13 @@ v1.5.0 支持[在 Harness 内直接更新插件](#在-harness-内直接更新插
 
 ### Windows 离线安装
 
-已经通过插件页安装的用户可以跳过这一步。首次使用请先启动一次桌面版完成初始化，然后完全退出。将安装包和 [SHA-256 校验文件](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.5.0/dsh-openclaw-memory-1.5.0.tgz.sha256) 保存在同一固定目录，在该目录打开 PowerShell，执行以下命令。命令会校验安装包并调用桌面版自带的 CLI。
+已经通过插件页安装的用户可以跳过这一步。首次使用请先启动一次桌面版完成初始化，然后完全退出。将安装包和 [SHA-256 校验文件](https://github.com/edwardlewis35/dsh-openclaw-memory/releases/download/v1.5.1/dsh-openclaw-memory-1.5.1.tgz.sha256) 保存在同一固定目录，在该目录打开 PowerShell，执行以下命令。命令会校验安装包并调用桌面版自带的 CLI。
 
 ```powershell
-$archive = (Resolve-Path -LiteralPath '.\dsh-openclaw-memory-1.5.0.tgz' -ErrorAction Stop).Path
+$archive = (Resolve-Path -LiteralPath '.\dsh-openclaw-memory-1.5.1.tgz' -ErrorAction Stop).Path
 $expected = ((Get-Content -LiteralPath "$archive.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) {
-    throw 'SHA-256 mismatch. Download the v1.5.0 package again.'
+    throw 'SHA-256 mismatch. Download the v1.5.1 package again.'
 }
 $cli = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
 & $cli plugin --profile desktop add "file:$archive" --offline
@@ -247,7 +247,7 @@ memory/
 
 ## 源码安装、配置和卸载
 
-如需从源码安装，请下载并解压 [v1.5.0 源码](https://github.com/edwardlewis35/dsh-openclaw-memory/archive/refs/tags/v1.5.0.zip)，在包含 `install.ps1` 的目录打开 PowerShell 7。完全退出桌面端后，选择下方对应的命令。脚本使用桌面自带运行时，备份插件清单和锁文件，优先使用上级目录的同版本 tgz，缺少时由本地源码打包。脚本不会重启应用。
+如需从源码安装，请下载并解压 [v1.5.1 源码](https://github.com/edwardlewis35/dsh-openclaw-memory/archive/refs/tags/v1.5.1.zip)，在包含 `install.ps1` 的目录打开 PowerShell 7。完全退出桌面端后，选择下方对应的命令。脚本使用桌面自带运行时，备份插件清单和锁文件，优先使用上级目录的同版本 tgz，缺少时由本地源码打包。脚本不会重启应用。
 
 ```powershell
 # 安装或更新
@@ -259,7 +259,7 @@ pwsh -File .\install.ps1
 pwsh -File .\install.ps1 -Uninstall
 ```
 
-使用安装脚本时，安装包副本保存在 DSH_HOME 下的 `plugin-sources`，配置备份位于 `plugin-backups/dsh-openclaw-memory/`。卸载保留记忆文件。若要只在其他配置安装，使用对应环境的命令，例如 `dsh plugin --profile web add "file:/absolute/path/dsh-openclaw-memory-1.5.0.tgz"`。
+使用安装脚本时，安装包副本保存在 DSH_HOME 下的 `plugin-sources`，配置备份位于 `plugin-backups/dsh-openclaw-memory/`。卸载保留记忆文件。若要只在其他配置安装，使用对应环境的命令，例如 `dsh plugin --profile web add "file:/absolute/path/dsh-openclaw-memory-1.5.1.tgz"`。
 
 推荐使用图形设置。若需要直接编辑文件，可将以下条目合并进对应 profile 的 `cordis.patch.yml` 顶层数组。已有相同 id 时只更新对应字段，保留其他内容。若文件仅为 `[]`，可用下面的数组替代。刷新配置或重启后生效。
 
